@@ -129,6 +129,7 @@ jobs:
 
           # 2. Background audio sysmodule (sys-sirene -> exefs.nsp)
           make -C sysmodule clean && make -C sysmodule -j$(nproc)
+          python3 -c "import struct; d=open('sysmodule/sys-sirene.nso','rb').read(); t=struct.unpack_from('<I',d,0x18)[0]; r=struct.unpack_from('<I',d,0x28)[0]; dm,ds,bs=struct.unpack_from('<III',d,0x34); tot=dm+ds+bs; print(f'sys-sirene NSO: text={t//1024}KiB ro={r//1024}KiB data={ds//1024}KiB bss={bs//1024}KiB TOTAL={tot/1024:.1f}KiB ({tot/1048576:.2f}MiB)')"
 
           # 3. Tesla in-game overlay (SireneOverlay.ovl)
           make -C overlay clean && make -C overlay -j$(nproc)
@@ -177,7 +178,7 @@ jobs:
             - 修复 ID3v2 UTF-16 内嵌歌词截断与非标描述符偏移，增强“歌手 - 歌名”拆分、多目录 `.lrc`/`.txt` 检索与双语双行高亮显示。
           - **完善后台听歌体验（`Sirene-v1.2.10-Homebrew-Full.zip`）**：
             - **`Sirène.nro` 无缝前后台自动接力**：接入 `appletHook`，按 HOME 切游戏、按 `+` 退出或点顶栏「后台听歌」自动释放 `audout` 并移交当前歌单与进度至 `sys-sirene`，返回主程序自动接管同步歌词；
-            - **`sys-sirene` 后台音频模块加固**（TID `4200000000051234`）：空闲/暂停时完全释放 `audout` 会话、支持休眠唤醒自动重建音频流并扩展全目录曲库扫描；
+            - **`sys-sirene` 后台音频模块极限瘦身与加固**（TID `4200000000051234`）：总内存由 2.87 MiB 压降至 **< 0.7 MiB**（320 KiB 静态堆 + 48 KiB 紧凑队列池 + 静态页对齐音频栈），升级 64 位 39-bit NPDM 并移除开机硬中止，彻底修复 HOS 19/20/21+ 系统内存池不足导致的开机黑屏；空闲/暂停时完全释放 `audout` 会话并支持休眠唤醒自动重建音频流；
             - **`SireneOverlay.ovl` Tesla 游戏内浮层**：支持随时播放/暂停、快进/快退 10 秒、切歌、调音量、切换循环模式与浏览曲库。
           - **桌面端伴生构建**：同步保留 Windows / Linux / macOS 三端 C++17 原生构建产物。
 

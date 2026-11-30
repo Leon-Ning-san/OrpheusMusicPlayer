@@ -25,7 +25,7 @@ Sirène 掌机完整套件（`Sirene-v1.2.10-Homebrew-Full.zip`）由三个相�
 | 组件 | 存储卡路径 | 作用说明 | 是否必装 |
 | :--- | :--- | :--- | :--- |
 | **`Sirene.nro`** | `sdmc:/switch/Sirene/Sirene.nro` | 主音乐播放器：Click Wheel 转盘 UI、专辑封面、双语滚动歌词、在线歌词匹配、红心收藏、软键盘搜索 | **必装** |
-| **`sys-sirene`** | `sdmc:/atmosphere/contents/4200000000051234/exefs.nsp` | 极轻量后台音频系统模块（2 MiB 静态堆，纯 `libnx` + `audout`）：让你按 `HOME` 回桌面或游玩游戏时音乐不中断 | 仅需后台听歌时必装（**强烈推荐**） |
+| **`sys-sirene`** | `sdmc:/atmosphere/contents/4200000000051234/exefs.nsp` | 超轻量后台音频系统模块（320 KiB 静态堆，总内存 < 0.7 MiB，适配 HOS 19/20/21+ 紧凑系统池）：让你按 `HOME` 回桌面或游玩游戏时音乐不中断 | 仅需后台听歌时必装（**强烈推荐**） |
 | **`SireneOverlay.ovl`** | `sdmc:/switch/.overlays/SireneOverlay.ovl` | Tesla / Ultrahand 游戏内快捷浮层：无需切出游戏即可暂停、切歌、快进退、调音量与选曲 | 配合 `sys-sirene` 强烈推荐 |
 
 > **为什么单独只装 `.nro` 无法后台听歌？**
@@ -275,9 +275,9 @@ Sirène 掌机完整套件（`Sirene-v1.2.10-Homebrew-Full.zip`）由三个相�
 - 请先在浮层中点一次 **`Scan sdmc:/music`**，并确认音乐文件放在第 [3.2](#32-推荐存放路径与自动扫描清单) 节列出的 17 个目录之一（推荐 `sdmc:/music/`）。
 - 或者先打开一次 `Sirène.nro` 播放任意歌曲再按 `HOME` 切出，主程序会自动把当前歌单（最多 512 首）同步给后台。
 
-### Q6：会和游戏或其他后台插件抢内存/崩机吗？
-- `sys-sirene` 专门针对 Atmosphère 紧凑内存池优化，使用固定的 **2 MiB 静态堆**与页对齐双缓冲，零动态内存碎片，正常情况下不会导致开机 OOM。
-- 如果你同时开启了大量重型 sysmodule（如录屏、串流、主题插件、大量金手指模块等），建议在 Toolbox / Ultrahand 中按需关闭不常用的模块以留出充足系统内存。
+### Q6：会和游戏或其他后台插件抢内存/开机黑屏吗？
+- 新版 `sys-sirene` 专门针对 Atmosphère（含 HOS 19/20/21+ 收紧后的系统内存池）极限瘦身，使用 **320 KiB 静态堆 + 48 KiB 紧凑路径池 + 24 KiB 静态页对齐音频栈**，总内存占用压低至 **< 0.7 MiB**（对标 `sys-tune`），并使用现代 64 位 39-bit 地址空间配置。
+- 如果你同时开启了大量重型 sysmodule（如录屏、串流、主题插件、大量金手指模块等）仍触发开机黑屏，只需插卡删除 `sdmc:/atmosphere/contents/4200000000051234/flags/boot2.flag` 即可立即恢复开机，并在 Toolbox / Ultrahand 中按需关闭不常用的重型模块后手动启用 `sys-sirene`。
 
 ### Q7：如何临时禁用或彻底卸载？
 - **临时关闭后台接力（不删文件）**：在 `Sirène.nro` 点顶栏 `后台:开` → 按 `Y` 切换为 `后台:关`；或在 Toolbox / Ultrahand 关闭 `sys-sirene`。

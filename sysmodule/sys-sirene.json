@@ -1,16 +1,23 @@
 {
 	"name":	"sys-sirene",
-	"title_id":	"0x4200000000051234",
-	"title_id_range_min":	"0x4200000000051234",
-	"title_id_range_max":	"0x4200000000051234",
-	"main_thread_stack_size":	"0x00008000",
-	"main_thread_priority":	44,
+	"version":	0,
+	"program_id":	"0x4200000000051234",
+	"program_id_range_min":	"0x4200000000051234",
+	"program_id_range_max":	"0x4200000000051234",
+	"main_thread_stack_size":	"0x00004000",
+	"main_thread_priority":	49,
 	"default_cpu_id":	3,
 	"process_category":	0,
 	"is_retail":	true,
 	"pool_partition":	2,
 	"is_64_bit":	true,
-	"address_space_type":	1,
+	"signature_key_generation":	0,
+	"address_space_type":	3,
+	"optimize_memory_allocation":	false,
+	"disable_device_address_space_merge":	true,
+	"enable_alias_region_extra_size":	false,
+	"prevent_code_reads":	false,
+	"system_resource_size":	"0",
 	"filesystem_access":	{
 		"permissions":	"0xffffffffffffffff"
 	},
@@ -84,11 +91,16 @@
 				"svcCreateEvent":	"0x45",
 				"svcCreateSharedMemory":	"0x50",
 				"svcMapTransferMemory":	"0x51",
-				"svcUnmapTransferMemory":	"0x52"
+				"svcUnmapTransferMemory":	"0x52",
+				"svcGetSystemInfo":	"0x6f",
+				"svcCreatePort":	"0x70",
+				"svcManageNamedPort":	"0x71",
+				"svcConnectToPort":	"0x72",
+				"svcCallSecureMonitor":	"0x7f"
 			}
 		}, {
 			"type":	"min_kernel_version",
-			"value":	"0x0030"
+			"value":	"0x0060"
 		}, {
 			"type":	"handle_table_size",
 			"value":	256

@@ -121,7 +121,7 @@ static int aiff_read(Decoder* d, int16_t* out, int want) {
     int fb = (int)a->channels * bps;
     uint64_t rem = (a->total_frames > 0) ? (a->total_frames - a->pos_frame) : (uint64_t)want;
     if ((uint64_t)want > rem) want = (int)rem;
-    unsigned char raw[4096 * 4];
+    unsigned char raw[1024 * 4];
     int total = 0;
     while (total < want) {
         int batch = want - total;

@@ -12,30 +12,35 @@
 #include "decode.h"
 #include "util.h"
 
-/* 极轻量 2 MiB 静态堆：适配 Atmosphère sysmodule 紧凑内存池 */
-#define INNER_HEAP_SIZE 0x200000
+/* 超轻量 320 KiB 静态堆（对标 sys-tune）：适配 Atmosphère HOS 19/20/21+ 紧凑 System 内存池 */
+#define INNER_HEAP_SIZE 0x50000
 
 #define OUT_RATE        48000
-#define AUDOUT_FRAMES   4096
-#define AUDOUT_BYTES    (AUDOUT_FRAMES * 2 * (int)sizeof(int16_t)) /* 16384 = 4 * 0x1000 */
-#define DEC_CHUNK       2048
+#define AUDOUT_FRAMES   2048
+#define AUDOUT_BYTES    (AUDOUT_FRAMES * 2 * (int)sizeof(int16_t)) /* 8192 = 2 * 0x1000 */
+#define DEC_CHUNK       1024
 #define MAX_SESSIONS    8
+#define QUEUE_POOL_SIZE 49152 /* 48 KiB 紧凑路径池，足够容纳 512 首曲目路径 */
 
 u32 __nx_applet_type = AppletType_None;
 u32 __nx_fs_num_sessions = 1;
 
+static int g_sm_ok = 0;
+static int g_fs_ok = 0;
+
 void __libnx_initheap(void) {
-    static u8 inner_heap[INNER_HEAP_SIZE];
-    extern void* fake_heap_start;
-    extern void* fake_heap_end;
+    static char inner_heap[INNER_HEAP_SIZE];
+    extern char* fake_heap_start;
+    extern char* fake_heap_end;
     fake_heap_start = inner_heap;
     fake_heap_end   = inner_heap + sizeof(inner_heap);
 }
 
 void __appInit(void) {
+    /* 永不调用 diagAbortWithResult，避免在极端环境下阻断开机 */
     Result rc = smInitialize();
-    if (R_FAILED(rc))
-        diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_SM));
+    if (R_FAILED(rc)) return;
+    g_sm_ok = 1;
 
     rc = setsysInitialize();
     if (R_SUCCEEDED(rc)) {
@@ -46,29 +51,35 @@ void __appInit(void) {
     }
 
     rc = fsInitialize();
-    if (R_FAILED(rc))
-        diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_FS));
-
-    fsdevMountSdmc();
+    if (R_SUCCEEDED(rc)) {
+        if (R_SUCCEEDED(fsdevMountSdmc())) {
+            g_fs_ok = 1;
+        }
+    }
 }
 
 void __appExit(void) {
     audoutExit();
-    fsdevUnmountAll();
+    if (g_fs_ok) {
+        fsdevUnmountAll();
+        g_fs_ok = 0;
+    }
     fsExit();
-    smExit();
+    if (g_sm_ok) {
+        smExit();
+        g_sm_ok = 0;
+    }
 }
 
 /* ==================== 后台队列与播放状态 ==================== */
 
-typedef struct BgQueueEntry {
-    char path[SIRENE_BG_MAX_PATH];
-    char title[SIRENE_BG_MAX_TITLE];
-} BgQueueEntry;
+static char     g_queue_pool[QUEUE_POOL_SIZE];
+static uint32_t g_queue_off[SIRENE_BG_MAX_QUEUE];
+static uint32_t g_queue_pool_used = 0;
+static uint32_t g_queue_count     = 0;
+static int32_t  g_queue_index     = -1;
 
-static BgQueueEntry g_queue[SIRENE_BG_MAX_QUEUE];
-static uint32_t g_queue_count = 0;
-static int32_t  g_queue_index = -1;
+static alignas(0x1000) u8 g_audio_stack[0x6000];
 
 static Mutex    g_state_mtx;
 static volatile int g_running = 1;
@@ -121,12 +132,34 @@ static void extract_title(const char* path, char* out, size_t cap) {
     }
 }
 
+static void ensure_fs_mounted_locked(void) {
+    if (g_fs_ok) return;
+    if (R_SUCCEEDED(fsInitialize()) && R_SUCCEEDED(fsdevMountSdmc())) {
+        g_fs_ok = 1;
+    }
+}
+
+static const char* queue_path_at_locked(uint32_t idx) {
+    if (idx >= g_queue_count) return "";
+    uint32_t off = g_queue_off[idx];
+    if (off >= g_queue_pool_used) return "";
+    return g_queue_pool + off;
+}
+
+static void queue_clear_locked(void) {
+    g_queue_count     = 0;
+    g_queue_index     = -1;
+    g_queue_pool_used = 0;
+}
+
 static void queue_add_locked(const char* path) {
     if (!path || !path[0] || g_queue_count >= SIRENE_BG_MAX_QUEUE) return;
-    BgQueueEntry* e = &g_queue[g_queue_count];
-    memset(e, 0, sizeof(*e));
-    snprintf(e->path, sizeof(e->path), "%s", path);
-    extract_title(path, e->title, sizeof(e->title));
+    size_t len = strlen(path);
+    if (len == 0 || len >= SIRENE_BG_MAX_PATH) return;
+    if (g_queue_pool_used + (uint32_t)len + 1u > QUEUE_POOL_SIZE) return;
+    g_queue_off[g_queue_count] = g_queue_pool_used;
+    memcpy(g_queue_pool + g_queue_pool_used, path, len + 1u);
+    g_queue_pool_used += (uint32_t)len + 1u;
     g_queue_count++;
 }
 
@@ -152,8 +185,8 @@ static void scan_dir_recursive_locked(const char* dir_path, int depth) {
 }
 
 static uint32_t scan_library_locked(void) {
-    g_queue_count = 0;
-    g_queue_index = -1;
+    ensure_fs_mounted_locked();
+    queue_clear_locked();
     static const char* roots[] = {
         "sdmc:/music",
         "sdmc:/Music",
@@ -354,6 +387,10 @@ static void audio_thread_fn(void* arg) {
                 played_out_frames = 0;
                 base_sec = 0.0;
 
+                mutexLock(&g_state_mtx);
+                ensure_fs_mounted_locked();
+                mutexUnlock(&g_state_mtx);
+
                 if (dec_open(&dec, path_copy) == 0 && dec.channels >= 1 && dec.channels <= 8 && dec.rate > 0) {
                     raw_ch = (int)dec.channels;
                     double dur = dec.total_frames > 0 ? (double)dec.total_frames / (double)dec.rate : 0.0;
@@ -537,7 +574,7 @@ static void audio_thread_fn(void* arg) {
             if (g_act_seq == g_act_done) {
                 int32_t nxt = pick_next_index_locked(0);
                 if (nxt >= 0 && nxt < (int32_t)g_queue_count) {
-                    request_play_locked(g_queue[nxt].path, 0.0, nxt);
+                    request_play_locked(queue_path_at_locked((uint32_t)nxt), 0.0, nxt);
                 } else {
                     g_state = SIR_STATE_IDLE;
                     stop_audout_if_running();
@@ -654,7 +691,7 @@ static int handle_ipc_message(void) {
             mutexLock(&g_state_mtx);
             int32_t match = -1;
             for (uint32_t i = 0; i < g_queue_count; i++) {
-                if (strcmp(g_queue[i].path, path) == 0) { match = (int32_t)i; break; }
+                if (strcmp(queue_path_at_locked(i), path) == 0) { match = (int32_t)i; break; }
             }
             request_play_locked(path, start_sec, match);
             mutexUnlock(&g_state_mtx);
@@ -673,7 +710,7 @@ static int handle_ipc_message(void) {
                 if (g_queue_count == 0) scan_library_locked();
                 if (g_queue_count > 0) {
                     int32_t idx = (g_queue_index >= 0 && g_queue_index < (int32_t)g_queue_count) ? g_queue_index : 0;
-                    request_play_locked(g_queue[idx].path, 0.0, idx);
+                    request_play_locked(queue_path_at_locked((uint32_t)idx), 0.0, idx);
                 }
             }
             mutexUnlock(&g_state_mtx);
@@ -692,7 +729,7 @@ static int handle_ipc_message(void) {
             if (g_queue_count == 0) scan_library_locked();
             int32_t nxt = pick_next_index_locked(1);
             if (nxt >= 0 && nxt < (int32_t)g_queue_count) {
-                request_play_locked(g_queue[nxt].path, 0.0, nxt);
+                request_play_locked(queue_path_at_locked((uint32_t)nxt), 0.0, nxt);
             }
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);
@@ -703,7 +740,7 @@ static int handle_ipc_message(void) {
             if (g_queue_count == 0) scan_library_locked();
             int32_t prv = pick_prev_index_locked();
             if (prv >= 0 && prv < (int32_t)g_queue_count) {
-                request_play_locked(g_queue[prv].path, 0.0, prv);
+                request_play_locked(queue_path_at_locked((uint32_t)prv), 0.0, prv);
             }
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);
@@ -741,8 +778,7 @@ static int handle_ipc_message(void) {
         }
         case SIR_CMD_QUEUE_CLEAR: {
             mutexLock(&g_state_mtx);
-            g_queue_count = 0;
-            g_queue_index = -1;
+            queue_clear_locked();
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);
             break;
@@ -767,7 +803,7 @@ static int handle_ipc_message(void) {
             memcpy(&args, in_raw, sizeof(args));
             mutexLock(&g_state_mtx);
             if (args.index >= 0 && args.index < (int32_t)g_queue_count) {
-                request_play_locked(g_queue[args.index].path, args.start_sec, args.index);
+                request_play_locked(queue_path_at_locked((uint32_t)args.index), args.start_sec, args.index);
             }
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);
@@ -791,8 +827,9 @@ static int handle_ipc_message(void) {
             memset(&item, 0, sizeof(item));
             mutexLock(&g_state_mtx);
             if (idx < g_queue_count) {
-                snprintf(item.path, sizeof(item.path), "%s", g_queue[idx].path);
-                snprintf(item.title, sizeof(item.title), "%s", g_queue[idx].title);
+                const char* qp = queue_path_at_locked(idx);
+                snprintf(item.path, sizeof(item.path), "%s", qp);
+                extract_title(qp, item.title, sizeof(item.title));
             }
             mutexUnlock(&g_state_mtx);
             memcpy(out_buf, &item, sizeof(item));
@@ -820,6 +857,8 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
 
+    if (!g_sm_ok) return 0;
+
     mutexInit(&g_state_mtx);
     g_rng = (uint32_t)(armGetSystemTick() ^ 0x51A3BEEFu);
 
@@ -830,7 +869,7 @@ int main(int argc, char* argv[]) {
     }
 
     Thread audio_thread;
-    rc = threadCreate(&audio_thread, audio_thread_fn, NULL, NULL, 0x10000, 0x2C, 3);
+    rc = threadCreate(&audio_thread, audio_thread_fn, NULL, g_audio_stack, sizeof(g_audio_stack), 0x2C, -2);
     if (R_FAILED(rc)) {
         smUnregisterService(smEncodeName(SIRENE_IPC_SERVICE_NAME));
         svcCloseHandle(port);
