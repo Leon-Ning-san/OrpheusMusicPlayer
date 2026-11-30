@@ -133,6 +133,24 @@ public:
         });
         list->addItem(m_itemPlay);
 
+        auto* itemSeek = new tsl::elm::ListItem("Seek  (L -10s / R +10s)");
+        itemSeek->setClickListener([this](u64 keys) {
+            if (keys & (HidNpadButton_Right | HidNpadButton_R | HidNpadButton_A)) {
+                sirene_ipc_seek(m_status.position_sec + 10.0);
+                refreshStatus();
+                return true;
+            }
+            if (keys & (HidNpadButton_Left | HidNpadButton_L)) {
+                double p = m_status.position_sec - 10.0;
+                if (p < 0.0) p = 0.0;
+                sirene_ipc_seek(p);
+                refreshStatus();
+                return true;
+            }
+            return false;
+        });
+        list->addItem(itemSeek);
+
         auto* itemNext = new tsl::elm::ListItem("Next Track");
         itemNext->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {

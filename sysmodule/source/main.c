@@ -19,7 +19,7 @@
 #define AUDOUT_FRAMES   4096
 #define AUDOUT_BYTES    (AUDOUT_FRAMES * 2 * (int)sizeof(int16_t)) /* 16384 = 4 * 0x1000 */
 #define DEC_CHUNK       2048
-#define MAX_SESSIONS    4
+#define MAX_SESSIONS    8
 
 u32 __nx_applet_type = AppletType_None;
 u32 __nx_fs_num_sessions = 1;
@@ -158,7 +158,20 @@ static uint32_t scan_library_locked(void) {
         "sdmc:/music",
         "sdmc:/Music",
         "sdmc:/MUSIC",
-        "sdmc:/switch/music"
+        "sdmc:/Musics",
+        "sdmc:/Songs",
+        "sdmc:/Audio",
+        "sdmc:/Playlist",
+        "sdmc:/Downloads",
+        "sdmc:/MP3",
+        "sdmc:/FLAC",
+        "sdmc:/音乐",
+        "sdmc:/歌曲",
+        "sdmc:/CloudMusic",
+        "sdmc:/QQMusic",
+        "sdmc:/switch/music",
+        "sdmc:/switch/Sirene",
+        "sdmc:/switch/Siren"
     };
     for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
         scan_dir_recursive_locked(roots[i], 0);
@@ -229,7 +242,12 @@ static void request_seek_locked(double sec) {
 
 static int ensure_audout_started(void) {
     if (!g_aud_inited) {
-        Result rc = audoutInitialize();
+        Result rc = MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+        for (int tries = 0; tries < 10; tries++) {
+            rc = audoutInitialize();
+            if (R_SUCCEEDED(rc)) break;
+            svcSleepThread(40000000ULL); /* 等待前台应用释放 audout 会话 */
+        }
         if (R_FAILED(rc)) return -1;
         g_aud_inited = 1;
         for (int i = 0; i < 2; i++) {
@@ -242,16 +260,24 @@ static int ensure_audout_started(void) {
     }
     if (!g_aud_started) {
         Result rc = audoutStartAudioOut();
-        if (R_FAILED(rc)) return -1;
+        if (R_FAILED(rc)) {
+            audoutExit();
+            g_aud_inited = 0;
+            return -1;
+        }
         g_aud_started = 1;
     }
     return 0;
 }
 
 static void stop_audout_if_running(void) {
-    if (g_aud_inited && g_aud_started) {
-        audoutStopAudioOut();
-        g_aud_started = 0;
+    if (g_aud_inited) {
+        if (g_aud_started) {
+            audoutStopAudioOut();
+            g_aud_started = 0;
+        }
+        audoutExit();
+        g_aud_inited = 0;
     }
 }
 
@@ -488,7 +514,10 @@ static void audio_thread_fn(void* arg) {
                 g_pos_sec = cur_p;
                 mutexUnlock(&g_state_mtx);
             } else {
-                svcSleepThread(10000000ULL);
+                /* 休眠唤醒或底座切换后可能重置 audout，自动重建输出会话 */
+                stop_audout_if_running();
+                queued_cnt = 0;
+                svcSleepThread(50000000ULL);
             }
         }
 
@@ -640,9 +669,12 @@ static int handle_ipc_message(void) {
                 if (mode == 2) g_paused = !g_paused;
                 else g_paused = (mode != 0) ? 1 : 0;
                 g_state = g_paused ? SIR_STATE_PAUSED : SIR_STATE_PLAYING;
-            } else if (mode != 1 && g_queue_count > 0) {
-                int32_t idx = (g_queue_index >= 0 && g_queue_index < (int32_t)g_queue_count) ? g_queue_index : 0;
-                request_play_locked(g_queue[idx].path, 0.0, idx);
+            } else if (mode != 1) {
+                if (g_queue_count == 0) scan_library_locked();
+                if (g_queue_count > 0) {
+                    int32_t idx = (g_queue_index >= 0 && g_queue_index < (int32_t)g_queue_count) ? g_queue_index : 0;
+                    request_play_locked(g_queue[idx].path, 0.0, idx);
+                }
             }
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);

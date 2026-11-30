@@ -6,7 +6,15 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <math.h>
-#if !defined(_WIN32) && !defined(__SWITCH__)
+#if defined(__SWITCH__)
+#include <switch.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <errno.h>
+#elif !defined(_WIN32)
 #include <unistd.h>
 #include <sys/wait.h>
 #endif
@@ -659,6 +667,13 @@ static char* id3_decode_buf(int enc, const unsigned char* t, size_t tn) {
         if (tn >= 2 && t[0] == 0xFF && t[1] == 0xFE) { be = 0; t += 2; tn -= 2; }
         else if (tn >= 2 && t[0] == 0xFE && t[1] == 0xFF) { be = 1; t += 2; tn -= 2; }
         size_t units = tn / 2;
+        while (units > 0) {
+            uint16_t tail = be ? (uint16_t)((t[(units - 1) * 2] << 8) | t[(units - 1) * 2 + 1])
+                               : (uint16_t)(t[(units - 1) * 2] | (t[(units - 1) * 2 + 1] << 8));
+            if (tail != 0) break;
+            units--;
+        }
+        if (units == 0) return NULL;
         uint16_t* u16 = (uint16_t*)malloc(units * 2 + 2);
         if (!u16) return NULL;
         size_t w = 0;
@@ -666,7 +681,7 @@ static char* id3_decode_buf(int enc, const unsigned char* t, size_t tn) {
             uint16_t v = be ? (uint16_t)((t[i * 2] << 8) | t[i * 2 + 1])
                             : (uint16_t)(t[i * 2] | (t[i * 2 + 1] << 8));
             if (v == 0xFEFF) continue;
-            if (v == 0) break;
+            if (v == 0) v = '\n';
             u16[w++] = v;
         }
         size_t cap = w * 3 + 8;
@@ -790,8 +805,9 @@ static Lyrics* extract_id3v2_block(const unsigned char* hdr10, const unsigned ch
             if (!((p + 1 < end && ((p[0] == 0xFF && p[1] == 0xFE) || (p[0] == 0xFE && p[1] == 0xFF))) ||
                   (p + 1 < end && p[0] == '[' && isdigit(p[1])))) {
                 if (p + 3 <= end) p += 3;
-                if ((enc == 1 || enc == 2) && p + 2 < end && p[0] == 0 &&
-                    ((p[1] == 0xFF && p[2] == 0xFE) || (p[1] == 0xFE && p[2] == 0xFF) || p[1] == '[')) {
+                if ((enc == 1 || enc == 2) && p + 2 < end && p[0] == 0 && p[1] != 0 &&
+                    ((p[1] == 0xFF && p[2] == 0xFE) || (p[1] == 0xFE && p[2] == 0xFF) ||
+                     p[1] == '[' || (p[2] == 0 && (p[1] >= 0x20 || p[1] == '\r' || p[1] == '\n')))) {
                     p += 1;
                 } else if (p < end) {
                     p += skip_id3_zstr(enc, p, end);
@@ -1288,7 +1304,6 @@ static Lyrics* load_cached_online_lrc(const char* media_path) {
     return load_lrc_file_path(cp, "在线歌词缓存");
 }
 
-#ifndef __SWITCH__
 static void url_encode(const char* s, char* out, size_t cap) {
     static const char hex[] = "0123456789ABCDEF";
     size_t o = 0;
@@ -1306,10 +1321,197 @@ static void url_encode(const char* s, char* out, size_t cap) {
     out[o] = 0;
 }
 
+#ifdef __SWITCH__
+static char* decode_http_chunked(const char* body, size_t blen, size_t* out_len) {
+    char* out = (char*)malloc(blen + 1);
+    if (!out) return NULL;
+    size_t pos = 0, w = 0;
+    while (pos < blen) {
+        while (pos < blen && (body[pos] == '\r' || body[pos] == '\n' || body[pos] == ' ')) pos++;
+        if (pos >= blen) break;
+        const char* line_end = NULL;
+        for (size_t k = pos; k + 1 < blen; k++) {
+            if (body[k] == '\r' && body[k + 1] == '\n') { line_end = body + k; break; }
+        }
+        if (!line_end) break;
+        char hexbuf[24];
+        size_t hlen = (size_t)(line_end - (body + pos));
+        if (hlen == 0) break;
+        if (hlen >= sizeof(hexbuf)) hlen = sizeof(hexbuf) - 1;
+        memcpy(hexbuf, body + pos, hlen);
+        hexbuf[hlen] = 0;
+        char* semi = strchr(hexbuf, ';');
+        if (semi) *semi = 0;
+        char* endp = NULL;
+        unsigned long chunk_sz = strtoul(hexbuf, &endp, 16);
+        if (endp == hexbuf) break;
+        pos = (size_t)((line_end - body) + 2);
+        if (chunk_sz == 0) break;
+        if (pos + chunk_sz > blen) chunk_sz = (unsigned long)(blen - pos);
+        if (w + chunk_sz > blen) break;
+        memcpy(out + w, body + pos, chunk_sz);
+        w += chunk_sz;
+        pos += chunk_sz;
+        if (pos + 2 <= blen && body[pos] == '\r' && body[pos + 1] == '\n') pos += 2;
+    }
+    out[w] = 0;
+    *out_len = w;
+    return out;
+}
+#endif
+
 static int http_get_utf8(const char* host, const char* path_query, char** out_buf, size_t* out_len) {
     *out_buf = NULL;
     *out_len = 0;
-#ifdef _WIN32
+#ifdef __SWITCH__
+    if (!host || !host[0] || !path_query || !path_query[0]) return 0;
+    size_t hlen = strlen(host);
+    if (hlen >= 255) return 0;
+
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, "443", &hints, &res) != 0 || !res) return 0;
+
+    int sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (sock < 0) {
+        freeaddrinfo(res);
+        return 0;
+    }
+    struct timeval tv;
+    tv.tv_sec = 5;
+    tv.tv_usec = 0;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    int conn_rc = connect(sock, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+    if (conn_rc != 0) {
+        close(sock);
+        return 0;
+    }
+
+    SslContext ctx;
+    SslConnection conn;
+    memset(&ctx, 0, sizeof(ctx));
+    memset(&conn, 0, sizeof(conn));
+    int has_ctx = 0, has_conn = 0, owned_by_ssl = 0;
+    char* raw = NULL;
+    size_t raw_len = 0, raw_cap = 0;
+
+    if (R_FAILED(sslCreateContext(&ctx, SslVersion_Auto))) goto sw_cleanup;
+    has_ctx = 1;
+    if (R_FAILED(sslContextCreateConnection(&ctx, &conn))) goto sw_cleanup;
+    has_conn = 1;
+    if (R_FAILED(sslConnectionSetHostName(&conn, host, (u32)hlen))) goto sw_cleanup;
+
+    errno = 0;
+    if (socketSslConnectionSetSocketDescriptor(&conn, sock) < 0 && errno != ENOENT) goto sw_cleanup;
+    owned_by_ssl = 1;
+
+    if (R_FAILED(sslConnectionDoHandshake(&conn, NULL, NULL, NULL, 0))) goto sw_cleanup;
+
+    char req[2560];
+    int rlen = snprintf(req, sizeof(req),
+        "GET %s HTTP/1.1\r\n"
+        "Host: %s\r\n"
+        "User-Agent: Sirene/1.2.10 (Switch Homebrew)\r\n"
+        "Accept: application/json\r\n"
+        "Accept-Encoding: identity\r\n"
+        "Connection: close\r\n\r\n",
+        path_query, host);
+    if (rlen <= 0 || rlen >= (int)sizeof(req)) goto sw_cleanup;
+
+    size_t sent = 0;
+    while (sent < (size_t)rlen) {
+        u32 wrote = 0;
+        Result wrc = sslConnectionWrite(&conn, req + sent, (u32)((size_t)rlen - sent), &wrote);
+        if (R_FAILED(wrc) || wrote == 0) goto sw_cleanup;
+        sent += (size_t)wrote;
+    }
+
+    raw_cap = 8192;
+    raw = (char*)malloc(raw_cap);
+    if (!raw) goto sw_cleanup;
+    for (;;) {
+        if (raw_len + 4096 + 1 > 512 * 1024) break;
+        if (raw_len + 4096 + 1 > raw_cap) {
+            size_t nc = raw_cap * 2;
+            if (nc > 512 * 1024 + 1) nc = 512 * 1024 + 1;
+            char* nb = (char*)realloc(raw, nc);
+            if (!nb) break;
+            raw = nb;
+            raw_cap = nc;
+        }
+        u32 got = 0;
+        Result rrc = sslConnectionRead(&conn, raw + raw_len, 4096, &got);
+        if (R_FAILED(rrc) || got == 0) break;
+        raw_len += (size_t)got;
+    }
+    raw[raw_len] = 0;
+
+sw_cleanup:
+    if (has_conn) sslConnectionClose(&conn);
+    if (has_ctx)  sslContextClose(&ctx);
+    if (!owned_by_ssl && sock >= 0) close(sock);
+
+    if (!raw || raw_len < 16) {
+        free(raw);
+        return 0;
+    }
+
+    const char* sep = strstr(raw, "\r\n\r\n");
+    if (!sep) {
+        free(raw);
+        return 0;
+    }
+    int status = 0;
+    const char* sp = strchr(raw, ' ');
+    if (sp && sp < sep) status = atoi(sp + 1);
+    if (status != 200) {
+        free(raw);
+        return 0;
+    }
+
+    size_t hdr_len = (size_t)(sep - raw);
+    char* hdr_copy = (char*)malloc(hdr_len + 1);
+    int is_chunked = 0;
+    if (hdr_copy) {
+        memcpy(hdr_copy, raw, hdr_len);
+        hdr_copy[hdr_len] = 0;
+        is_chunked = ci_contains_sub(hdr_copy, "transfer-encoding:") && ci_contains_sub(hdr_copy, "chunked");
+        free(hdr_copy);
+    }
+
+    const char* body = sep + 4;
+    size_t blen = raw_len - (size_t)(body - raw);
+    if (blen == 0) {
+        free(raw);
+        return 0;
+    }
+
+    char* result = NULL;
+    size_t result_len = 0;
+    if (is_chunked) {
+        result = decode_http_chunked(body, blen, &result_len);
+    } else {
+        result = (char*)malloc(blen + 1);
+        if (result) {
+            memcpy(result, body, blen);
+            result[blen] = 0;
+            result_len = blen;
+        }
+    }
+    free(raw);
+    if (result && result_len > 0) {
+        *out_buf = result;
+        *out_len = result_len;
+        return 1;
+    }
+    free(result);
+    return 0;
+#elif defined(_WIN32)
     typedef void* HINTERNET;
     typedef HINTERNET (WINAPI *PFN_WinHttpOpen)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
     typedef HINTERNET (WINAPI *PFN_WinHttpConnect)(HINTERNET, LPCWSTR, WORD, DWORD);
@@ -1499,53 +1701,106 @@ static char* json_extract_str_after(const char* start, const char* key) {
     return out;
 }
 
+static char* json_extract_first_nonempty(const char* json, const char* key) {
+    if (!json || !key) return NULL;
+    const char* cur = json;
+    size_t klen = strlen(key);
+    while ((cur = strstr(cur, key)) != NULL) {
+        char* val = json_extract_str_after(cur, key);
+        if (val && val[0]) return val;
+        free(val);
+        cur += klen;
+    }
+    return NULL;
+}
+
 static void clean_search_term(const char* in, char* out, size_t cap) {
-    if (!in) { out[0] = 0; return; }
+    if (!in || !cap) { if (cap) out[0] = 0; return; }
     snprintf(out, cap, "%s", in);
-    // 去掉扩展名或多余前后空格
     char* p = out;
-    while (*p == ' ') p++;
+    while (*p == ' ' || *p == '\t') p++;
     if (p != out) memmove(out, p, strlen(p) + 1);
     size_t n = strlen(out);
-    while (n > 0 && out[n - 1] == ' ') out[--n] = 0;
+    while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\t')) out[--n] = 0;
+}
+
+static int split_artist_title_dash(const char* in, char* out_artist, size_t cap_a, char* out_title, size_t cap_t) {
+    if (!in || !*in) return 0;
+    const char* sep = strstr(in, " - ");
+    size_t slen = 3;
+    if (!sep) { sep = strstr(in, " \xE2\x80\x94 "); slen = 5; }
+    if (!sep) { sep = strstr(in, " \xE2\x80\x93 "); slen = 5; }
+    if (!sep || sep == in) return 0;
+    size_t alen = (size_t)(sep - in);
+    if (alen >= cap_a) alen = cap_a - 1;
+    memcpy(out_artist, in, alen);
+    out_artist[alen] = 0;
+    clean_search_term(out_artist, out_artist, cap_a);
+    clean_search_term(sep + slen, out_title, cap_t);
+    return (out_artist[0] && out_title[0]) ? 1 : 0;
+}
+
+static char* fetch_lrclib_query(const char* pq) {
+    char* json = NULL;
+    size_t jlen = 0;
+    if (!http_get_utf8("lrclib.net", pq, &json, &jlen) || !json) return NULL;
+    char* raw = json_extract_first_nonempty(json, "\"syncedLyrics\"");
+    if (!raw || !raw[0]) {
+        free(raw);
+        raw = json_extract_first_nonempty(json, "\"plainLyrics\"");
+    }
+    free(json);
+    if (raw && raw[0]) return raw;
+    free(raw);
+    return NULL;
 }
 
 static char* fetch_online_lrc_text(const char* title, const char* artist, double dur, const char** out_src) {
-    char ct[256], ca[256], et[768], ea[768], pq[2048];
-    clean_search_term(title, ct, sizeof(ct));
+    char ct_raw[256], ct[256], ca[256], et[768], ea[768], pq[2048];
+    clean_search_term(title, ct_raw, sizeof(ct_raw));
+    strip_track_prefix(ct_raw, ct, sizeof(ct));
     clean_search_term(artist, ca, sizeof(ca));
+    if (!ca[0]) {
+        char sp_a[256], sp_t[256];
+        if (split_artist_title_dash(ct, sp_a, sizeof(sp_a), sp_t, sizeof(sp_t))) {
+            snprintf(ca, sizeof(ca), "%s", sp_a);
+            snprintf(ct, sizeof(ct), "%s", sp_t);
+        }
+    }
     if (!ct[0]) return NULL;
     url_encode(ct, et, sizeof(et));
     url_encode(ca, ea, sizeof(ea));
 
-    char* json = NULL;
-    size_t jlen = 0;
+    char* raw = NULL;
     if (ca[0]) {
-        if (dur > 5.0)
+        if (dur > 5.0) {
             snprintf(pq, sizeof(pq), "/api/get?artist_name=%s&track_name=%s&duration=%d", ea, et, (int)(dur + 0.5));
-        else
-            snprintf(pq, sizeof(pq), "/api/get?artist_name=%s&track_name=%s", ea, et);
-        if (http_get_utf8("lrclib.net", pq, &json, &jlen)) {
-            char* raw = json_extract_str_after(json, "\"syncedLyrics\"");
-            if (!raw || !raw[0]) { free(raw); raw = json_extract_str_after(json, "\"plainLyrics\""); }
-            free(json);
-            if (raw && raw[0]) { *out_src = "LRCLIB 在线"; return raw; }
-            free(raw);
+            raw = fetch_lrclib_query(pq);
+            if (raw) { *out_src = "LRCLIB 在线"; return raw; }
         }
+        snprintf(pq, sizeof(pq), "/api/get?artist_name=%s&track_name=%s", ea, et);
+        raw = fetch_lrclib_query(pq);
+        if (raw) { *out_src = "LRCLIB 在线"; return raw; }
     }
 
     char q[520], eq[1560];
     if (ca[0]) snprintf(q, sizeof(q), "%s %s", ca, ct);
     else snprintf(q, sizeof(q), "%s", ct);
     url_encode(q, eq, sizeof(eq));
-
     snprintf(pq, sizeof(pq), "/api/search?q=%s", eq);
-    if (http_get_utf8("lrclib.net", pq, &json, &jlen)) {
-        char* raw = json_extract_str_after(json, "\"syncedLyrics\"");
-        if (!raw || !raw[0]) { free(raw); raw = json_extract_str_after(json, "\"plainLyrics\""); }
-        free(json);
-        if (raw && raw[0]) { *out_src = "LRCLIB 在线"; return raw; }
-        free(raw);
+    raw = fetch_lrclib_query(pq);
+    if (raw) { *out_src = "LRCLIB 在线"; return raw; }
+
+    /* 去除括号版本后缀（如 (Live) / [FLAC] / （纯享版））后再次检索 */
+    char base_t[256];
+    strip_title_parens(ct, base_t, sizeof(base_t));
+    if (base_t[0] && strcasecmp(base_t, ct) != 0) {
+        if (ca[0]) snprintf(q, sizeof(q), "%s %s", ca, base_t);
+        else snprintf(q, sizeof(q), "%s", base_t);
+        url_encode(q, eq, sizeof(eq));
+        snprintf(pq, sizeof(pq), "/api/search?q=%s", eq);
+        raw = fetch_lrclib_query(pq);
+        if (raw) { *out_src = "LRCLIB 在线"; return raw; }
     }
 
     return NULL;
@@ -1554,6 +1809,7 @@ static char* fetch_online_lrc_text(const char* title, const char* artist, double
 static PlatMutex g_onl_mtx;
 static PlatThread g_onl_th;
 static int g_onl_inited = 0;
+static volatile int g_onl_stop = 0;
 static int g_onl_req_seq = 0;
 static int g_onl_has_job = 0;
 static int g_onl_done_id = 0;
@@ -1566,7 +1822,7 @@ static Lyrics* g_onl_ready_lyr = NULL;
 
 static void online_worker_fn(void* arg) {
     (void)arg;
-    for (;;) {
+    while (!g_onl_stop) {
         char path[600], title[256], artist[256];
         double dur = 0;
         int my_id = 0;
@@ -1612,6 +1868,9 @@ static void online_worker_fn(void* arg) {
             if (g_onl_ready_lyr) lyrics_free(g_onl_ready_lyr);
             g_onl_ready_lyr = parsed;
             g_onl_ready_id = my_id;
+            if (!parsed) {
+                set_diag("未找到本地或在线歌词（可放同名 .lrc 到同目录）");
+            }
         } else if (parsed) {
             lyrics_free(parsed);
         }
@@ -1620,7 +1879,7 @@ static void online_worker_fn(void* arg) {
 }
 
 int lyrics_start_online(const char* media_path, const char* title, const char* artist, double duration_sec) {
-    if (!media_path || !*media_path) return 0;
+    if (!media_path || !*media_path || g_onl_stop) return 0;
     if (!g_onl_inited) {
         plat_mutex_init(&g_onl_mtx);
         if (plat_thread_create(&g_onl_th, online_worker_fn, NULL) != 0) return 0;
@@ -1635,6 +1894,7 @@ int lyrics_start_online(const char* media_path, const char* title, const char* a
     g_onl_has_job = 1;
     if (g_onl_ready_lyr) { lyrics_free(g_onl_ready_lyr); g_onl_ready_lyr = NULL; }
     g_onl_ready_id = 0;
+    set_diag("正在在线匹配歌词…");
     plat_mutex_unlock(&g_onl_mtx);
     return id;
 }
@@ -1661,11 +1921,17 @@ int lyrics_online_busy(int req_id) {
     plat_mutex_unlock(&g_onl_mtx);
     return busy;
 }
-#else
-int  lyrics_start_online(const char* p, const char* t, const char* a, double d) { (void)p;(void)t;(void)a;(void)d; return 0; }
-int  lyrics_poll_online(int req_id, Lyrics** out) { (void)req_id; if (out) *out = NULL; return 0; }
-int  lyrics_online_busy(int req_id) { (void)req_id; return 0; }
-#endif
+
+void lyrics_shutdown_online(void) {
+    if (!g_onl_inited) return;
+    g_onl_stop = 1;
+    plat_thread_join(&g_onl_th);
+    if (g_onl_ready_lyr) {
+        lyrics_free(g_onl_ready_lyr);
+        g_onl_ready_lyr = NULL;
+    }
+    g_onl_inited = 0;
+}
 
 Lyrics* lyrics_load_ex(const char* media_path, const char* title, const char* artist) {
     if (!media_path || !*media_path) {
@@ -1703,19 +1969,28 @@ Lyrics* lyrics_load_ex(const char* media_path, const char* title, const char* ar
     basename_no_ext(media_path, stem, sizeof(stem));
     strip_track_prefix(stem, stem_clean, sizeof(stem_clean));
 
-    // 构建候选文件名列表：原文件名、去曲号、标题、歌手 - 标题（含无空格写法）
-    char stems[7][300];
+    // 构建候选文件名列表：原文件名、去曲号、拆分"歌手 - 歌名"、标题、歌手 - 标题
+    char stems[10][300];
     int nstems = 0;
     snprintf(stems[nstems++], sizeof(stems[0]), "%s", stem);
     if (stem_clean[0] && strcasecmp(stem_clean, stem) != 0)
         snprintf(stems[nstems++], sizeof(stems[0]), "%s", stem_clean);
-    if (title && title[0] && strcasecmp(title, stem) != 0 && strcasecmp(title, stem_clean) != 0)
+    char split_a[256] = {0}, split_t[256] = {0};
+    if (split_artist_title_dash(stem_clean, split_a, sizeof(split_a), split_t, sizeof(split_t))) {
+        if (strcasecmp(split_t, stem_clean) != 0 && nstems < 10)
+            snprintf(stems[nstems++], sizeof(stems[0]), "%s", split_t);
+        if (nstems < 10)
+            snprintf(stems[nstems++], sizeof(stems[0]), "%s - %s", split_t, split_a);
+    }
+    if (title && title[0] && strcasecmp(title, stem) != 0 && strcasecmp(title, stem_clean) != 0 && nstems < 10)
         snprintf(stems[nstems++], sizeof(stems[0]), "%s", title);
-    if (title && title[0] && artist && artist[0]) {
-        snprintf(stems[nstems++], sizeof(stems[0]), "%s - %s", artist, title);
-        snprintf(stems[nstems++], sizeof(stems[0]), "%s - %s", title, artist);
-        snprintf(stems[nstems++], sizeof(stems[0]), "%s-%s", artist, title);
-        snprintf(stems[nstems++], sizeof(stems[0]), "%s-%s", title, artist);
+    const char* eff_artist = (artist && artist[0]) ? artist : (split_a[0] ? split_a : NULL);
+    const char* eff_title  = (title && title[0]) ? title : (split_t[0] ? split_t : stem_clean);
+    if (eff_title && eff_title[0] && eff_artist && eff_artist[0]) {
+        if (nstems < 10) snprintf(stems[nstems++], sizeof(stems[0]), "%s - %s", eff_artist, eff_title);
+        if (nstems < 10) snprintf(stems[nstems++], sizeof(stems[0]), "%s - %s", eff_title, eff_artist);
+        if (nstems < 10) snprintf(stems[nstems++], sizeof(stems[0]), "%s-%s", eff_artist, eff_title);
+        if (nstems < 10) snprintf(stems[nstems++], sizeof(stems[0]), "%s-%s", eff_title, eff_artist);
     }
 
     char dir_lyrics[620], dir_Lyrics[620], dir_lrc[620];
@@ -1727,15 +2002,19 @@ Lyrics* lyrics_load_ex(const char* media_path, const char* title, const char* ar
         dir, dir_lyrics, dir_Lyrics, dir_lrc,
         parent_lyrics, parent_Lyrics, parent_lrc,
         "lyrics", "Lyrics", "lrc",
-        "sdmc:/music/lyrics", "sdmc:/Music/lyrics", "sdmc:/lyrics",
-        "sdmc:/Sirene/lyrics", "sdmc:/Siren/lyrics"
+        "sdmc:/music/lyrics", "sdmc:/music/Lyrics",
+        "sdmc:/Music/lyrics", "sdmc:/Music/Lyrics",
+        "sdmc:/MUSIC/lyrics", "sdmc:/lyrics", "sdmc:/Lyrics",
+        "sdmc:/switch/Sirene/lyrics", "sdmc:/Sirene/lyrics", "sdmc:/Siren/lyrics"
     };
     const char* dir_labels[] = {
         "同目录 .lrc", "同级 lyrics/ .lrc", "同级 Lyrics/ .lrc", "同级 lrc/ .lrc",
         "上级 lyrics/ .lrc", "上级 Lyrics/ .lrc", "上级 lrc/ .lrc",
         "当前 lyrics/ .lrc", "当前 Lyrics/ .lrc", "当前 lrc/ .lrc",
-        "music/lyrics .lrc", "Music/lyrics .lrc", "sdmc:/lyrics .lrc",
-        "Sirene/lyrics .lrc", "Siren/lyrics .lrc"
+        "music/lyrics .lrc", "music/Lyrics .lrc",
+        "Music/lyrics .lrc", "Music/Lyrics .lrc",
+        "MUSIC/lyrics .lrc", "sdmc:/lyrics .lrc", "sdmc:/Lyrics .lrc",
+        "switch/Sirene/lyrics .lrc", "Sirene/lyrics .lrc", "Siren/lyrics .lrc"
     };
 
     for (unsigned d = 0; d < sizeof(search_dirs) / sizeof(search_dirs[0]); d++) {
@@ -1747,15 +2026,27 @@ Lyrics* lyrics_load_ex(const char* media_path, const char* title, const char* ar
     }
 
     // 同目录与 lyrics 子目录模糊匹配（如歌名包含匹配）
-    const char* fz_title = (title && title[0]) ? title : stem_clean;
-    Lyrics* fl = find_lrc_fuzzy_in_dir(dir, fz_title, artist, "同目录模糊匹配 .lrc");
+    const char* fz_title = (eff_title && eff_title[0]) ? eff_title : stem_clean;
+    Lyrics* fl = find_lrc_fuzzy_in_dir(dir, fz_title, eff_artist, "同目录模糊匹配 .lrc");
     if (fl) return fl;
-    fl = find_lrc_fuzzy_in_dir(dir_lyrics, fz_title, artist, "lyrics/模糊匹配 .lrc");
+    fl = find_lrc_fuzzy_in_dir(dir_lyrics, fz_title, eff_artist, "lyrics/模糊匹配 .lrc");
     if (fl) return fl;
-    fl = find_lrc_fuzzy_in_dir(dir_Lyrics, fz_title, artist, "Lyrics/模糊匹配 .lrc");
+    fl = find_lrc_fuzzy_in_dir(dir_Lyrics, fz_title, eff_artist, "Lyrics/模糊匹配 .lrc");
     if (fl) return fl;
-    fl = find_lrc_fuzzy_in_dir(parent_lyrics, fz_title, artist, "上级 lyrics/模糊匹配 .lrc");
+    fl = find_lrc_fuzzy_in_dir(parent_lyrics, fz_title, eff_artist, "上级 lyrics/模糊匹配 .lrc");
     if (fl) return fl;
+
+    // 同目录同名 .txt 时间轴歌词兜底
+    for (int s = 0; s < nstems && s < 2; s++) {
+        char txt_name[340], txt_full[680];
+        snprintf(txt_name, sizeof(txt_name), "%.300s.txt", stems[s]);
+        join_lrc_path(txt_full, sizeof(txt_full), dir, txt_name);
+        Lyrics* tl = load_lrc_file_path(txt_full, "同目录 .txt 时间轴");
+        if (tl) {
+            if (!tl->unsynced && tl->n > 0) return tl;
+            lyrics_free(tl);
+        }
+    }
 
     // 音频内嵌歌词提取
     Lyrics* l = NULL;

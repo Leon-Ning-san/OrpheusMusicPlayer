@@ -415,6 +415,46 @@ void audio_resume(void) {
     if (hwo) waveOutRestart(hwo);
 #endif
 }
+void audio_suspend(void) {
+    a_paused = 1;
+#if AUDIO_USE_SDL
+    if (sdl_dev) {
+        SDL_PauseAudioDevice(sdl_dev, 1);
+        SDL_ClearQueuedAudio(sdl_dev);
+        SDL_CloseAudioDevice(sdl_dev);
+        sdl_dev = 0;
+        diag_dev_open = 0;
+    }
+#else
+    if (hwo) waveOutPause(hwo);
+#endif
+}
+int audio_resume_device(void) {
+#if AUDIO_USE_SDL
+    if (sdl_dev) return 0;
+    SDL_AudioSpec want, have;
+    memset(&want, 0, sizeof(want));
+    want.freq = OUT_RATE;
+    want.format = AUDIO_S16SYS;
+    want.channels = 2;
+    want.samples = 1024;
+    want.callback = NULL;
+    for (int tries = 0; tries < 10; tries++) {
+        sdl_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+        if (sdl_dev != 0) break;
+        plat_sleep_ms(30);
+    }
+    diag_dev_open = sdl_dev ? 1 : 0;
+    if (sdl_dev == 0) {
+        snprintf(diag_last_error, sizeof(diag_last_error), "音频设备重连失败: %s", SDL_GetError());
+        return -1;
+    }
+    SDL_PauseAudioDevice(sdl_dev, a_paused ? 1 : 0);
+    return 0;
+#else
+    return 0;
+#endif
+}
 int audio_paused(void) { return a_paused; }
 
 void audio_set_volume(float v) {

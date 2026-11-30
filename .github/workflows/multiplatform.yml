@@ -172,10 +172,13 @@ jobs:
           Sirène v1.2.10 开源掌机音乐播放器（Homebrew `.nro` + `sys-sirene` 后台播放插件 + Tesla 游戏内浮层 `.ovl` + 桌面伴生版）。
 
           ### v1.2.10 核心更新
-          - **新增后台听歌插件套件（`Sirene-v1.2.10-Homebrew-Full.zip`）**：
-            - **`sys-sirene` 极轻量后台音频模块**（TID `4200000000051234`，2 MiB 静态堆，纯 `libnx` + `audout` 流式解码，支持 FLAC / MP3 / WAV / OGG / AIFF）；
-            - **`Sirène.nro` 无缝前后台接力**：退出时一键「后台继续听」移交当前曲目、进度与歌单，重新打开主程序自动接管同步歌词；
-            - **`SireneOverlay.ovl` Tesla 浮层**：游戏中随时呼出切歌、播放/暂停、调音量、切换循环模式与浏览曲库。
+          - **修复 Switch `.nro` 歌词显示**：
+            - 基于 Horizon OS 原生 `socket` + `ssl` 服务实现掌机端异步联网匹配歌词（LRCLIB）并自动缓存至 `sdmc:/Sirene/lyrics_cache`；
+            - 修复 ID3v2 UTF-16 内嵌歌词截断与非标描述符偏移，增强“歌手 - 歌名”拆分、多目录 `.lrc`/`.txt` 检索与双语双行高亮显示。
+          - **完善后台听歌体验（`Sirene-v1.2.10-Homebrew-Full.zip`）**：
+            - **`Sirène.nro` 无缝前后台自动接力**：接入 `appletHook`，按 HOME 切游戏、按 `+` 退出或点顶栏「后台听歌」自动释放 `audout` 并移交当前歌单与进度至 `sys-sirene`，返回主程序自动接管同步歌词；
+            - **`sys-sirene` 后台音频模块加固**（TID `4200000000051234`）：空闲/暂停时完全释放 `audout` 会话、支持休眠唤醒自动重建音频流并扩展全目录曲库扫描；
+            - **`SireneOverlay.ovl` Tesla 游戏内浮层**：支持随时播放/暂停、快进/快退 10 秒、切歌、调音量、切换循环模式与浏览曲库。
           - **桌面端伴生构建**：同步保留 Windows / Linux / macOS 三端 C++17 原生构建产物。
 
           > **独立开源与合规声明**：本项目基于 `devkitA64` / `libnx` / `dr_libs` / `stb` 等公开开源工具链从零编写，不含任何官方闭源 SDK、密钥或系统绕过机制，与任何硬件/游戏机制造商无官方关联，不提供任何受版权保护音频资源。下载与运行风险均由使用者自行承担（详见 `DISCLAIMER.md`）。

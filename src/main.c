@@ -246,7 +246,14 @@ static int show_diag = 0;
 static int show_vol_panel = 0;
 static int show_exit_confirm = 0;
 static int show_search_box = 0;
+static int show_bg_panel = 0;
 static int g_want_exit = 0;
+static int bg_auto_handoff = 1;
+static volatile int g_bg_handed_off = 0;
+static volatile int g_bg_need_reclaim = 0;
+#ifdef __SWITCH__
+static AppletHookCookie g_applet_hook;
+#endif
 static float saved_mute_vol = 0.85f;
 static char custom_music_dir[600] = "";
 static char search_edit[128] = "";
@@ -314,6 +321,7 @@ static Rect rc_btn_vol, rc_btn_ori, rc_btn_search, rc_btn_theme, rc_btn_diag, rc
 static Rect rc_vol_box, rc_vol_minus, rc_vol_plus, rc_vol_mute, rc_vol_close;
 static int  vol_sx0, vol_sx1, vol_sy;
 static Rect rc_exit_box, rc_exit_ok, rc_exit_cancel, rc_exit_bg;
+static Rect rc_btn_bg, rc_bg_box, rc_bg_now, rc_bg_toggle, rc_bg_retry, rc_bg_close;
 static int  g_bg_available = 0;
 static Rect rc_diag_close, rc_diag_box;
 static Rect rc_sr_box, rc_sr_ok, rc_sr_clear, rc_sr_cancel;
@@ -408,14 +416,14 @@ static void save_settings(void) {
     cfg_join(p, sizeof(p), "settings.cfg");
     FILE* f = plat_fopen(p, "w");
     if (f) {
-        fprintf(f, "%d %d %.2f\n", cur_theme, play_mode, audio_volume());
+        fprintf(f, "%d %d %.2f %d\n", cur_theme, play_mode, audio_volume(), bg_auto_handoff ? 1 : 0);
         fclose(f);
     }
 }
 
 static void load_settings(void) {
     ensure_dir_recursive(be_config_dir());
-    int t = THEME_FROST, pm = MODE_LOOP_ALL;
+    int t = THEME_FROST, pm = MODE_LOOP_ALL, bg_auto = 1;
     float vol = 0.85f;
     char p[640];
     cfg_join(p, sizeof(p), "settings.cfg");
@@ -424,9 +432,11 @@ static void load_settings(void) {
     if (!f) f = plat_fopen("sdmc:/Siren/settings.cfg", "r");
 #endif
     if (f) {
-        if (fscanf(f, "%d %d %f", &t, &pm, &vol) >= 1) {
+        int got = fscanf(f, "%d %d %f %d", &t, &pm, &vol, &bg_auto);
+        if (got >= 1) {
             if (pm >= 0 && pm < MODE_COUNT) play_mode = pm;
             if (vol >= 0.0f && vol <= 1.0f) audio_set_volume(vol);
+            if (got >= 4) bg_auto_handoff = bg_auto ? 1 : 0;
         }
         fclose(f);
     }
@@ -1140,7 +1150,7 @@ static void load_track(int idx) {
 
     g_lyr_req_id = 0;
     lyr = lyrics_load_ex(tracks[idx].path, p_title, p_artist);
-    if (!lyr && be_is_desktop()) {
+    if (!lyr) {
         g_lyr_req_id = lyrics_start_online(tracks[idx].path, p_title, p_artist, audio_duration());
     }
     for (int i = 0; i < 28; i++) bars[i] = 0;
@@ -1538,65 +1548,104 @@ static void handle_touch_vol_panel(TouchInfo* t) {
     }
 }
 
-static void bg_handoff_and_exit(void) {
+static int bg_refresh_connection(void) {
 #ifdef __SWITCH__
-    if (g_bg_available && playing_idx >= 0 && playing_idx < ntracks) {
-        double pos = audio_position();
-        int was_paused = audio_paused();
-        audio_pause();
-
-        sirene_ipc_queue_clear();
-        int start = 0;
-        if (ntracks > SIRENE_BG_MAX_QUEUE) {
-            start = playing_idx - (SIRENE_BG_MAX_QUEUE / 2);
-            if (start < 0) start = 0;
-            if (start + SIRENE_BG_MAX_QUEUE > ntracks) start = ntracks - SIRENE_BG_MAX_QUEUE;
-        }
-        int end = start + SIRENE_BG_MAX_QUEUE;
-        if (end > ntracks) end = ntracks;
-
-        int32_t bg_idx = -1;
-        for (int i = start; i < end; i++) {
-            if (i == playing_idx) bg_idx = (int32_t)(i - start);
-            sirene_ipc_queue_add(tracks[i].path);
-        }
-
-        sirene_ipc_set_volume(audio_volume());
-        sirene_ipc_set_mode((uint32_t)play_mode);
-        if (bg_idx >= 0) {
-            sirene_ipc_queue_play_index(bg_idx, pos);
-        } else {
-            sirene_ipc_play_path(tracks[playing_idx].path, pos);
-        }
-        if (was_paused) {
-            sirene_ipc_set_paused(1);
-        }
+    if (sirene_ipc_is_connected()) {
+        g_bg_available = 1;
+        return 1;
     }
+    g_bg_available = (sirene_ipc_connect() == 0) ? 1 : 0;
+    return g_bg_available;
+#else
+    g_bg_available = 0;
+    return 0;
 #endif
+}
+
+static int bg_handoff_session(int allow_paused) {
+#ifdef __SWITCH__
+    if (!bg_refresh_connection()) return 0;
+    if (playing_idx < 0 || playing_idx >= ntracks) return 0;
+    int was_paused = audio_paused();
+    if (!allow_paused && was_paused) return 0;
+
+    double pos = audio_position();
+    /* 先释放前台 SDL2 audout 会话，避免与 sys-sirene 竞争音频输出 */
+    audio_suspend();
+
+    sirene_ipc_queue_clear();
+    int start = 0;
+    if (ntracks > SIRENE_BG_MAX_QUEUE) {
+        start = playing_idx - (SIRENE_BG_MAX_QUEUE / 2);
+        if (start < 0) start = 0;
+        if (start + SIRENE_BG_MAX_QUEUE > ntracks) start = ntracks - SIRENE_BG_MAX_QUEUE;
+    }
+    int end = start + SIRENE_BG_MAX_QUEUE;
+    if (end > ntracks) end = ntracks;
+
+    int32_t bg_idx = -1;
+    for (int i = start; i < end; i++) {
+        if (i == playing_idx) bg_idx = (int32_t)(i - start);
+        sirene_ipc_queue_add(tracks[i].path);
+    }
+
+    sirene_ipc_set_volume(audio_volume());
+    sirene_ipc_set_mode((uint32_t)play_mode);
+    int ok = 0;
+    if (bg_idx >= 0) {
+        ok = (sirene_ipc_queue_play_index(bg_idx, pos) == 0);
+    } else {
+        ok = (sirene_ipc_play_path(tracks[playing_idx].path, pos) == 0);
+    }
+    if (ok && was_paused) {
+        sirene_ipc_set_paused(1);
+    }
+    if (ok) g_bg_handed_off = 1;
+    return ok;
+#else
+    (void)allow_paused;
+    return 0;
+#endif
+}
+
+static void bg_handoff_and_exit(void) {
+    bg_handoff_session(1);
     g_want_exit = 1;
 }
 
-static void bg_try_takeover_on_launch(void) {
+static void bg_takeover_from_sysmodule(int restore_device) {
 #ifdef __SWITCH__
-    if (sirene_ipc_connect() != 0) {
-        g_bg_available = 0;
+    if (!bg_refresh_connection()) {
+        if (restore_device) audio_resume_device();
+        g_bg_handed_off = 0;
         return;
     }
-    g_bg_available = 1;
     SireneBgStatus st;
-    if (sirene_ipc_get_status(&st) != 0) return;
-    if ((st.state != SIR_STATE_PLAYING && st.state != SIR_STATE_PAUSED) || !st.path[0]) return;
+    int got_status = (sirene_ipc_get_status(&st) == 0);
+    int active = got_status && (st.state == SIR_STATE_PLAYING || st.state == SIR_STATE_PAUSED) && st.path[0];
+
+    if (!active) {
+        if (restore_device) audio_resume_device();
+        g_bg_handed_off = 0;
+        return;
+    }
 
     int match = -1;
     for (int i = 0; i < ntracks; i++) {
-        if (strcmp(tracks[i].path, st.path) == 0) { match = i; break; }
+        if (strcasecmp(tracks[i].path, st.path) == 0) { match = i; break; }
     }
-    if (match < 0) return;
 
     if (st.play_mode < MODE_COUNT) play_mode = (int)st.play_mode;
     if (st.volume >= 0.0f && st.volume <= 1.0f) audio_set_volume(st.volume);
 
+    /* 先停掉 sys-sirene 并等待释放 audout，再重新打开前台音频设备 */
     sirene_ipc_stop();
+    plat_sleep_ms(60);
+    if (restore_device) audio_resume_device();
+    g_bg_handed_off = 0;
+
+    if (match < 0) return;
+
     sel = match;
     ensure_pos_visible(sel_pos());
     load_track(match);
@@ -1610,7 +1659,60 @@ static void bg_try_takeover_on_launch(void) {
         audio_pause();
     }
     show_toast("已从后台接管播放");
+#else
+    (void)restore_device;
 #endif
+}
+
+static void bg_try_takeover_on_launch(void) {
+    bg_takeover_from_sysmodule(0);
+}
+
+#ifdef __SWITCH__
+static void on_switch_applet_hook(AppletHookType hook, void* param) {
+    (void)param;
+    if (hook == AppletHookType_OnFocusState) {
+        AppletFocusState fs = appletGetFocusState();
+        if (fs != AppletFocusState_InFocus) {
+            if (bg_auto_handoff && !g_bg_handed_off && playing_idx >= 0 && !audio_paused()) {
+                bg_handoff_session(0);
+            }
+        } else {
+            if (g_bg_handed_off) {
+                g_bg_need_reclaim = 1;
+            }
+        }
+    } else if (hook == AppletHookType_OnExitRequest) {
+        if (bg_auto_handoff && !g_bg_handed_off && playing_idx >= 0 && !audio_paused()) {
+            bg_handoff_session(0);
+        }
+    }
+}
+#endif
+
+static void handle_touch_bg_panel(TouchInfo* t) {
+    if (!t->down) return;
+    int x = t->x, y = t->y;
+    if (in_rc(x, y, rc_bg_close) || !in_rc(x, y, rc_bg_box)) {
+        capture_fade();
+        show_bg_panel = 0;
+        return;
+    }
+    if (g_bg_available && playing_idx >= 0 && in_rc(x, y, rc_bg_now)) {
+        bg_handoff_and_exit();
+        return;
+    }
+    if (in_rc(x, y, rc_bg_toggle)) {
+        bg_auto_handoff = !bg_auto_handoff;
+        save_settings();
+        show_toast(bg_auto_handoff ? "HOME / 退出自动后台接力：已开启" : "自动后台接力：已关闭");
+        return;
+    }
+    if (in_rc(x, y, rc_bg_retry)) {
+        int ok = bg_refresh_connection();
+        show_toast(ok ? "已连接到 sys-sirene 后台音频插件" : "仍未检测到 sys-sirene，请确认已部署并重启");
+        return;
+    }
 }
 
 static void handle_touch_exit_confirm(TouchInfo* t) {
@@ -1631,8 +1733,18 @@ static void handle_touch_exit_confirm(TouchInfo* t) {
 }
 
 static int handle_common_touch(int x, int y) {
+    if (!be_is_desktop() && in_rc(x, y, rc_btn_bg)) {
+        bg_refresh_connection();
+        show_bg_panel = 1;
+        show_vol_panel = 0;
+        show_exit_confirm = 0;
+        show_diag = 0;
+        trigger_modal_fade();
+        return 1;
+    }
     if (in_rc(x, y, rc_btn_vol)) {
         show_vol_panel = !show_vol_panel;
+        show_bg_panel = 0;
         show_exit_confirm = 0;
         show_diag = 0;
         if (show_vol_panel) trigger_modal_fade();
@@ -1659,13 +1771,16 @@ static int handle_common_touch(int x, int y) {
     }
     if (in_rc(x, y, rc_btn_diag)) {
         show_diag = 1;
+        show_bg_panel = 0;
         show_vol_panel = 0;
         show_exit_confirm = 0;
         trigger_modal_fade();
         return 1;
     }
     if (in_rc(x, y, rc_btn_exit)) {
+        bg_refresh_connection();
         show_exit_confirm = 1;
+        show_bg_panel = 0;
         show_vol_panel = 0;
         show_diag = 0;
         trigger_modal_fade();
@@ -1936,6 +2051,8 @@ static void draw_hardware_controls(void) {
                 if (act < 0) act = 0;
                 if (act >= lyr->n) act = lyr->n - 1;
                 draw_text_max(screen, font, 13, px + 116, py + 96, C_ACCENT, lyr->lines[act].text, pw - 132);
+            } else if (lyrics_online_busy(g_lyr_req_id)) {
+                draw_text_max(screen, font, 13, px + 116, py + 96, C_TONAL_TXT, "正在在线匹配歌词…", pw - 132);
             } else {
                 char t1[16], t2[16], tm[48];
                 fmt_time(pos, t1, sizeof(t1));
@@ -2009,26 +2126,31 @@ static void draw_list(void) {
     snprintf(all_l, sizeof(all_l), "全部 %d", ntracks);
     snprintf(fav_l, sizeof(fav_l), "喜欢 %d", fav_count);
 
+    const char* bg_lbl = g_bg_available ? (bg_auto_handoff ? "后台:开" : "后台:关") : "后台听歌";
     if (!portrait()) {
-        int tx = LCD_X + 148, ty = LCD_Y + 12;
-        draw_m3_tab(&rc_tab_all, tx, ty, 30, 13.5f, all_l, view == VIEW_HOME, 0);
-        tx += rc_tab_all.w + 8;
-        draw_m3_tab(&rc_tab_fav, tx, ty, 30, 13.5f, fav_l, view == VIEW_FAVORITE, 0);
-        tx += rc_tab_fav.w + 8;
-        draw_m3_tab(&rc_btn_rescan, tx, ty, 30, 13.5f, "扫描", 0, 0);
-        tx += rc_btn_rescan.w + 8;
-        draw_m3_tab(&rc_btn_mode, tx, ty, 30, 13.5f, mode_names[play_mode], play_mode != MODE_LOOP_ALL, 0);
-        draw_m3_tab(&rc_btn_full, LCD_X + LCD_W - 110, ty, 30, 13.5f, "全屏 [X]", 0, 1);
+        int tx = LCD_X + 144, ty = LCD_Y + 12;
+        draw_m3_tab(&rc_tab_all, tx, ty, 30, 13.0f, all_l, view == VIEW_HOME, 0);
+        tx += rc_tab_all.w + 6;
+        draw_m3_tab(&rc_tab_fav, tx, ty, 30, 13.0f, fav_l, view == VIEW_FAVORITE, 0);
+        tx += rc_tab_fav.w + 6;
+        draw_m3_tab(&rc_btn_rescan, tx, ty, 30, 13.0f, "扫描", 0, 0);
+        tx += rc_btn_rescan.w + 6;
+        draw_m3_tab(&rc_btn_mode, tx, ty, 30, 13.0f, mode_short[play_mode], play_mode != MODE_LOOP_ALL, 0);
+        tx += rc_btn_mode.w + 6;
+        draw_m3_tab(&rc_btn_bg, tx, ty, 30, 13.0f, bg_lbl, g_bg_available && bg_auto_handoff, 0);
+        draw_m3_tab(&rc_btn_full, LCD_X + LCD_W - 106, ty, 30, 13.0f, "全屏 [X]", 0, 1);
     } else {
         draw_m3_tab(&rc_btn_full, LCD_X + LCD_W - 170, LCD_Y + 13, 28, 13.0f, "全屏 [X]", 0, 1);
         int sy = LCD_Y + 52, tx = LCD_X + 16;
-        draw_m3_tab(&rc_tab_all, tx, sy, 32, 13.5f, all_l, view == VIEW_HOME, 0);
-        tx += rc_tab_all.w + 8;
-        draw_m3_tab(&rc_tab_fav, tx, sy, 32, 13.5f, fav_l, view == VIEW_FAVORITE, 0);
-        tx += rc_tab_fav.w + 8;
-        draw_m3_tab(&rc_btn_rescan, tx, sy, 32, 13.5f, "重新扫描", 0, 0);
-        tx += rc_btn_rescan.w + 8;
-        draw_m3_tab(&rc_btn_mode, tx, sy, 32, 13.5f, mode_names[play_mode], play_mode != MODE_LOOP_ALL, 0);
+        draw_m3_tab(&rc_tab_all, tx, sy, 32, 13.0f, all_l, view == VIEW_HOME, 0);
+        tx += rc_tab_all.w + 6;
+        draw_m3_tab(&rc_tab_fav, tx, sy, 32, 13.0f, fav_l, view == VIEW_FAVORITE, 0);
+        tx += rc_tab_fav.w + 6;
+        draw_m3_tab(&rc_btn_rescan, tx, sy, 32, 13.0f, "扫描", 0, 0);
+        tx += rc_btn_rescan.w + 6;
+        draw_m3_tab(&rc_btn_mode, tx, sy, 32, 13.0f, mode_short[play_mode], play_mode != MODE_LOOP_ALL, 0);
+        tx += rc_btn_mode.w + 6;
+        draw_m3_tab(&rc_btn_bg, tx, sy, 32, 13.0f, bg_lbl, g_bg_available && bg_auto_handoff, 0);
     }
 
     ensure_visible_thumbs();
@@ -2209,6 +2331,8 @@ static void draw_list(void) {
                 if (act < 0) act = 0;
                 if (act >= lyr->n) act = lyr->n - 1;
                 draw_text_max(screen, font, 12.5f, LCD_X + 72, list_bot + 31, C_TONAL_TXT, lyr->lines[act].text, LCD_W - 210);
+            } else if (lyrics_online_busy(g_lyr_req_id)) {
+                draw_text_max(screen, font, 12.5f, LCD_X + 72, list_bot + 31, C_TONAL_TXT, "正在在线匹配歌词…", LCD_W - 210);
             } else {
                 char sub[320];
                 snprintf(sub, sizeof(sub), "%s · %s", audio_paused() ? "已暂停" : "正在播放",
@@ -2263,14 +2387,23 @@ static void draw_lyric_or_spectrum(int x0, int x1, int ly_top, int ly_bot, int s
             int dist = i - act;
             if (y + 24 > ly_bot) break;
             if (dist == 0) {
-                fill_round_rect_aa_a(screen, x0, y - 4, rw, 38, 14, C_TONAL_BG, 225);
-                fill_round_rect_aa(screen, x0 + 8, y + 4, 4, 22, 2, C_ACCENT);
-                draw_text_max(screen, font, 19.5f, x0 + 20, y + 4, C_TONAL_TXT, lyr->lines[i].text, rw - 28);
-                y += 44;
+                int has_sub = (lyr->lines[i].orig[0] && lyr->lines[i].sub[0]);
+                int box_h = has_sub ? 58 : 38;
+                if (y + box_h > ly_bot) box_h = 38;
+                fill_round_rect_aa_a(screen, x0, y - 4, rw, box_h, 14, C_TONAL_BG, 225);
+                fill_round_rect_aa(screen, x0 + 8, y + 4, 4, box_h - 16, 2, C_ACCENT);
+                if (has_sub && box_h >= 54) {
+                    draw_text_max(screen, font, 18.5f, x0 + 20, y + 3, C_TONAL_TXT, lyr->lines[i].orig, rw - 28);
+                    draw_text_max(screen, font, 14.0f, x0 + 20, y + 29, C_TXT2, lyr->lines[i].sub, rw - 28);
+                } else {
+                    draw_text_max(screen, font, 19.5f, x0 + 20, y + 4, C_TONAL_TXT, lyr->lines[i].text, rw - 28);
+                }
+                y += box_h + 6;
             } else {
                 float px = (dist == -1 || dist == 1) ? 16.0f : 14.5f;
                 uint32_t cc = (dist == -1 || dist == 1) ? C_TXT : C_TXT3;
-                draw_text_max(screen, font, px, x0 + 14, y, cc, lyr->lines[i].text, rw - 22);
+                const char* show_t = lyr->lines[i].orig[0] ? lyr->lines[i].orig : lyr->lines[i].text;
+                draw_text_max(screen, font, px, x0 + 14, y, cc, show_t, rw - 22);
                 y += (int)px + 15;
             }
         }
@@ -2296,7 +2429,9 @@ static void draw_lyric_or_spectrum(int x0, int x1, int ly_top, int ly_bot, int s
             int bx = bx0 + i * (bw + gap);
             fill_round_rect_aa_a(screen, bx, spec_base - hgt, bw, hgt, bw / 2, C_ACCENT, 215);
         }
-        draw_text_centered(screen, font, 13, x0, x1, spec_hint_y, C_TXT3, lyrics_last_diag());
+        const char* diag_msg = lyrics_online_busy(g_lyr_req_id) ? "正在联网匹配歌词 (LRCLIB)…" : lyrics_last_diag();
+        draw_text_centered(screen, font, 13, x0, x1, spec_hint_y,
+                           lyrics_online_busy(g_lyr_req_id) ? C_TONAL_TXT : C_TXT3, diag_msg);
     }
 }
 
@@ -2324,12 +2459,15 @@ static void draw_player(void) {
     draw_lcd_shell("正在播放", top_info, 1);
     rc_tab_all = rc_tab_fav = rc_btn_rescan = rc_empty_rescan = rc_mini_bar = rc_btn_full = (Rect){ 0, 0, 0, 0 };
 
-    // 顶栏返回列表按钮（触控返回，也可按 X / B / MENU）
+    // 顶栏返回列表按钮（触控返回，也可按 X / B / MENU）+ 后台听歌入口
     int bx = LCD_X + 168, by = LCD_Y + 12;
     fill_round_rect_aa(screen, bx, by, 98, 30, 15, C_TONAL_BG);
     icon_back_arrow(screen, bx + 12, by + 8, 14, C_TONAL_TXT);
     draw_text(screen, font, 13.5f, bx + 32, by + 7, C_TONAL_TXT, "列表 [X]");
     rc_p_back = (Rect){ bx, by, 98, 30 };
+
+    const char* bg_plbl = g_bg_available ? (bg_auto_handoff ? "后台:开" : "后台:关") : "后台听歌";
+    draw_m3_tab(&rc_btn_bg, bx + 106, by, 30, 13.0f, bg_plbl, g_bg_available && bg_auto_handoff, 0);
 
     int fav_on = (playing_idx >= 0 && tracks[playing_idx].fav);
     double pos = touch_scrub ? scrub_preview_sec : audio_position();
@@ -2362,10 +2500,18 @@ static void draw_player(void) {
         int col_w = col_x1 - col_x;
         float tpx = text_width(font, 28, p_title) > col_w ? 23.0f : 28.0f;
         draw_text_max(screen, font, tpx, col_x, cy + 4, C_TXT, p_title, col_w);
-        draw_text_max(screen, font, 16, col_x, cy + 42, C_TXT2, p_artist[0] ? p_artist : "未知艺术家", col_w);
-        fill_round_rect_aa(screen, col_x, cy + 72, 44, 4, 2, C_ACCENT);
+        draw_text_max(screen, font, 15.5f, col_x, cy + 40, C_TXT2, p_artist[0] ? p_artist : "未知艺术家", col_w);
+        if (lyr && lyr->source[0]) {
+            char src_tag[96];
+            snprintf(src_tag, sizeof(src_tag), "歌词：%s (%d行)", lyr->source, lyr->n);
+            draw_text_max(screen, font, 12.0f, col_x, cy + 64, C_TONAL_TXT, src_tag, col_w);
+        } else if (lyrics_online_busy(g_lyr_req_id)) {
+            draw_text_max(screen, font, 12.0f, col_x, cy + 64, C_TONAL_TXT, "正在联网匹配歌词 (LRCLIB)…", col_w);
+        } else {
+            fill_round_rect_aa(screen, col_x, cy + 68, 44, 4, 2, C_ACCENT);
+        }
 
-        draw_lyric_or_spectrum(col_x, col_x1, cy + 94, cy + 362, cy + 326, cy + 344, pos, dur);
+        draw_lyric_or_spectrum(col_x, col_x1, cy + 88, cy + 362, cy + 326, cy + 344, pos, dur);
 
         int py = LCD_Y + LCD_H - 92;
         ui_px0 = LCD_X + 34; ui_px1 = LCD_X + LCD_W - 34; ui_py = py;
@@ -2390,6 +2536,8 @@ static void draw_player(void) {
             char src_tag[96];
             snprintf(src_tag, sizeof(src_tag), "歌词：%s (%d行)", lyr->source, lyr->n);
             draw_text_max(screen, font, 12.5f, rx, cy + 78, C_TONAL_TXT, src_tag, rw);
+        } else if (lyrics_online_busy(g_lyr_req_id)) {
+            draw_text_max(screen, font, 12.5f, rx, cy + 78, C_TONAL_TXT, "正在联网匹配歌词 (LRCLIB)…", rw);
         } else {
             draw_text_max(screen, font, 12.5f, rx, cy + 78, C_TXT3, "频谱模式 · 点击封面暂停/播放", rw);
         }
@@ -3290,6 +3438,80 @@ static void draw_exit_confirm(void) {
     }
 }
 
+static void draw_bg_panel(void) {
+    fill_rect_a(screen, 0, 0, SCR_W, SCR_H, COL(0, 0, 0, 255), 150);
+    int cw = portrait() ? 600 : 660;
+    int ch = g_bg_available ? 316 : 344;
+    int cx = (SCR_W - cw) / 2;
+    int cy = (SCR_H - ch) / 2;
+    rc_bg_box = (Rect){ cx, cy, cw, ch };
+    rc_bg_now = rc_bg_toggle = rc_bg_retry = (Rect){ 0, 0, 0, 0 };
+    fill_round_rect_shadow(screen, cx, cy, cw, ch, 26, 58);
+    fill_round_rect_aa(screen, cx, cy, cw, ch, 26, C_SURFACE);
+    stroke_round_rect_aa(screen, cx, cy, cw, ch, 26, 1, C_WHEEL_RING, 160);
+
+    draw_text(screen, font, 21, cx + 28, cy + 24, C_TXT, "后台听歌与游戏内播放 (sys-sirene)");
+    rc_bg_close = draw_m3_pill_fixed(cx + cw - 96, cy + 18, 70, 34, 13.5f, "关闭", 1, 0);
+
+    if (g_bg_available) {
+        draw_text_max(screen, font, 15.0f, cx + 28, cy + 72, C_TONAL_TXT,
+                      "状态：已连接 sys-sirene 后台音频插件（可切 HOME / 玩游戏时继续听歌）", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 102, C_TXT2,
+                      "• 按 HOME 键切游戏或按 + 退出时，将自动把当前歌单与进度移交后台", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 128, C_TXT2,
+                      "• 游戏中呼出 Tesla 菜单 → SireneOverlay 即可随时切歌、暂停、调音量", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 154, C_TXT2,
+                      "• 重新回到 Sirène.nro 时会自动接管当前曲目、进度并同步显示歌词", cw - 56);
+
+        int bh = 44;
+        int by1 = cy + 194;
+        if (playing_idx >= 0) {
+            fill_round_rect_aa(screen, cx + 28, by1, cw - 56, bh, 22, C_ACCENT);
+            draw_text_centered(screen, font, 15.5f, cx + 28, cx + cw - 28, by1 + 13, C_ON_ACCENT,
+                               "立刻切入后台继续听 [A]");
+            rc_bg_now = (Rect){ cx + 28, by1, cw - 56, bh };
+        } else {
+            fill_round_rect_aa(screen, cx + 28, by1, cw - 56, bh, 22, C_SURF_SUB);
+            draw_text_centered(screen, font, 14.5f, cx + 28, cx + cw - 28, by1 + 14, C_TXT3,
+                               "请先播放一首歌曲，即可移交后台继续听");
+        }
+
+        int by2 = by1 + bh + 14;
+        int bw = cw - 56;
+        fill_round_rect_aa(screen, cx + 28, by2, bw, bh, 22, bg_auto_handoff ? C_TONAL_BG : C_SURF_SUB);
+        draw_text_centered(screen, font, 14.5f, cx + 28, cx + 28 + bw, by2 + 13,
+                           bg_auto_handoff ? C_TONAL_TXT : C_TXT2,
+                           bg_auto_handoff ? "HOME / + 自动后台接力：已开启 [Y 切换]"
+                                           : "HOME / + 自动后台接力：已关闭 [Y 切换]");
+        rc_bg_toggle = (Rect){ cx + 28, by2, bw, bh };
+    } else {
+        draw_text_max(screen, font, 15.0f, cx + 28, cy + 72, C_HEART,
+                      "状态：未检测到 sys-sirene 后台音频插件（仅 .nro 切出后会被系统挂起）", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 106, C_TXT,
+                      "启用后台听歌步骤（仅需一次）：", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 134, C_TXT2,
+                      "1. 从 GitHub Release 下载 Sirene-v1.2.10-Homebrew-Full.zip", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 160, C_TXT2,
+                      "2. 将压缩包内 atmosphere/ 和 switch/ 合并解压到 SD 卡根目录", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 186, C_TXT2,
+                      "3. 重启 Atmosphère（或在 Sysmodules / Ultrahand 中启用 sys-sirene）", cw - 56);
+        draw_text_max(screen, font, 13.5f, cx + 28, cy + 212, C_TXT2,
+                      "4. 之后按 HOME 切去玩游戏也会自动在后台继续听歌！", cw - 56);
+
+        int bh = 44, by = cy + ch - 68, bw = (cw - 76) / 2;
+        fill_round_rect_aa(screen, cx + 28, by, bw, bh, 22, C_ACCENT);
+        draw_text_centered(screen, font, 14.5f, cx + 28, cx + 28 + bw, by + 13, C_ON_ACCENT, "重新检测插件 [A]");
+        rc_bg_retry = (Rect){ cx + 28, by, bw, bh };
+
+        int rx2 = cx + 28 + bw + 20;
+        fill_round_rect_aa(screen, rx2, by, bw, bh, 22, bg_auto_handoff ? C_TONAL_BG : C_SURF_SUB);
+        draw_text_centered(screen, font, 14.0f, rx2, rx2 + bw, by + 13,
+                           bg_auto_handoff ? C_TONAL_TXT : C_TXT2,
+                           bg_auto_handoff ? "自动接力：开 [Y]" : "自动接力：关 [Y]");
+        rc_bg_toggle = (Rect){ rx2, by, bw, bh };
+    }
+}
+
 static void draw_diag(void) {
     fill_rect_a(screen, 0, 0, SCR_W, SCR_H, COL(0, 0, 0, 255), 155);
     int cw = portrait() ? 648 : 860;
@@ -3494,7 +3716,7 @@ int main(int argc, char** argv) {
         // 音频设备异常时仍允许进入 UI 自检
     }
     load_settings();
-    if (be_is_desktop()) {
+    {
         char lcache[580];
         ensure_dir_recursive(be_config_dir());
         snprintf(lcache, sizeof(lcache), "%s/lyrics_cache", be_config_dir());
@@ -3503,6 +3725,9 @@ int main(int argc, char** argv) {
     }
     load_custom_dir();
     sixaxis_init();
+#ifdef __SWITCH__
+    appletHook(&g_applet_hook, on_switch_applet_hook, NULL);
+#endif
 
     update_layout();
     apply_orientation(ORI_LAND);
@@ -3522,6 +3747,10 @@ int main(int argc, char** argv) {
 
     int stride = 0;
     while (be_should_run()) {
+        if (g_bg_need_reclaim) {
+            g_bg_need_reclaim = 0;
+            bg_takeover_from_sysmodule(1);
+        }
         frame_begin();
         be_input_update();
         be_touch_update(&touch_now);
@@ -3547,7 +3776,12 @@ int main(int argc, char** argv) {
             BTN_STICK_L_UP | BTN_STICK_L_DOWN | BTN_STICK_L_LEFT | BTN_STICK_L_RIGHT |
             BTN_STICK_R_UP | BTN_STICK_R_DOWN | BTN_STICK_R_LEFT | BTN_STICK_R_RIGHT);
 
-        if (down & BTN_PLUS) break;
+        if (down & BTN_PLUS) {
+            if (!be_is_desktop() && bg_auto_handoff && playing_idx >= 0 && !audio_paused() && bg_refresh_connection()) {
+                bg_handoff_and_exit();
+            }
+            break;
+        }
 
 #ifdef __SWITCH__
         if (!ori_locked && g_six_ok) {
@@ -3586,6 +3820,20 @@ int main(int argc, char** argv) {
                 (down & (BTN_B | BTN_A))) {
                 capture_fade(); show_diag = 0;
             }
+        } else if (show_bg_panel) {
+            if (down & BTN_B) { capture_fade(); show_bg_panel = 0; }
+            else if (down & BTN_Y) {
+                bg_auto_handoff = !bg_auto_handoff;
+                save_settings();
+                show_toast(bg_auto_handoff ? "自动后台接力：已开启" : "自动后台接力：已关闭");
+            } else if (down & BTN_A) {
+                if (g_bg_available && playing_idx >= 0) bg_handoff_and_exit();
+                else if (!g_bg_available) {
+                    int ok = bg_refresh_connection();
+                    show_toast(ok ? "已连接到 sys-sirene 后台音频插件" : "仍未检测到 sys-sirene，请确认已部署并重启");
+                }
+            }
+            handle_touch_bg_panel(&touch_now);
         } else if (show_exit_confirm) {
             if (g_bg_available && playing_idx >= 0) {
                 if (down & BTN_A) bg_handoff_and_exit();
@@ -3703,6 +3951,7 @@ int main(int argc, char** argv) {
         if (show_search_box) draw_search_box();
         else if (show_diag) draw_diag();
         else if (show_vol_panel) draw_vol_panel();
+        else if (show_bg_panel) draw_bg_panel();
         else if (show_exit_confirm) draw_exit_confirm();
 
         if (fade_time > 0.0f) {
@@ -3748,8 +3997,10 @@ int main(int argc, char** argv) {
         be_end();
     }
 
+    lyrics_shutdown_online();
     audio_exit();
 #ifdef __SWITCH__
+    appletUnhook(&g_applet_hook);
     sirene_ipc_disconnect();
 #endif
     be_exit();

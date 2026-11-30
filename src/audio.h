@@ -8,6 +8,8 @@ extern "C" {
 
 int  audio_init(void);
 void audio_exit(void);
+void audio_suspend(void);
+int  audio_resume_device(void);
 
 // async: decoder thread opens file & starts filling. 0 = command queued
 int  audio_play(const char* path);

@@ -4,6 +4,8 @@
 
 static Framebuffer fb;
 static PadState pad;
+static int g_sock_ok = 0;
+static int g_ssl_ok  = 0;
 
 int be_init(void) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -14,10 +16,17 @@ int be_init(void) {
     // 否则按行 memcpy 写入的数据在屏幕上会错乱/无法显示。
     rc = framebufferMakeLinear(&fb);
     if (R_FAILED(rc)) return -1;
+    // 初始化系统网络与 TLS 服务供在线歌词匹配（离线或受限时静默降级为纯本地模式）
+    g_sock_ok = R_SUCCEEDED(socketInitializeDefault()) ? 1 : 0;
+    if (g_sock_ok) {
+        g_ssl_ok = R_SUCCEEDED(sslInitialize(2)) ? 1 : 0;
+    }
     return 0;
 }
 
 void be_exit(void) {
+    if (g_ssl_ok)  { sslExit();    g_ssl_ok  = 0; }
+    if (g_sock_ok) { socketExit(); g_sock_ok = 0; }
     framebufferClose(&fb);
 }
 
