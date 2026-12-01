@@ -16,8 +16,9 @@
 #define INNER_HEAP_SIZE 0x40000
 
 #define OUT_RATE        48000
-#define AUDOUT_FRAMES   2048
-#define AUDOUT_BYTES    (AUDOUT_FRAMES * 2 * (int)sizeof(int16_t)) /* 8192 = 2 * 0x1000 */
+#define AUDOUT_FRAMES   4096
+#define AUDOUT_BYTES    (AUDOUT_FRAMES * 2 * (int)sizeof(int16_t)) /* 16384 = 4 * 0x1000 */
+#define AUDOUT_NUM_BUFS 3
 #define DEC_CHUNK       1024
 #define MAX_SESSIONS    8
 #define QUEUE_POOL_SIZE 32768 /* 32 KiB 紧凑路径池 */
@@ -111,9 +112,9 @@ static double   g_act_sec     = 0.0;
 static volatile int g_paused  = 0;
 static uint32_t g_rng         = 0x2468ACE1u;
 
-/* audout 页对齐双缓冲（静态分配，零堆碎片） */
-static alignas(0x1000) int16_t g_pcm_buf[2][AUDOUT_FRAMES * 2];
-static AudioOutBuffer g_aud_buf[2];
+/* audout 页对齐三缓冲（静态分配，零堆碎片，~256ms 抗 SD 卡抖动） */
+static alignas(0x1000) int16_t g_pcm_buf[AUDOUT_NUM_BUFS][AUDOUT_FRAMES * 2];
+static AudioOutBuffer g_aud_buf[AUDOUT_NUM_BUFS];
 static int g_aud_inited  = 0;
 static int g_aud_started = 0;
 
@@ -283,7 +284,7 @@ static int ensure_audout_started(void) {
         }
         if (R_FAILED(rc)) return -1;
         g_aud_inited = 1;
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < AUDOUT_NUM_BUFS; i++) {
             memset(&g_aud_buf[i], 0, sizeof(AudioOutBuffer));
             g_aud_buf[i].buffer      = g_pcm_buf[i];
             g_aud_buf[i].buffer_size = AUDOUT_BYTES;
@@ -532,7 +533,7 @@ static void audio_thread_fn(void* arg) {
             g_aud_buf[buf_idx].data_size   = AUDOUT_BYTES;
             g_aud_buf[buf_idx].data_offset = 0;
 
-            if (queued_cnt >= 2) {
+            if (queued_cnt >= AUDOUT_NUM_BUFS) {
                 AudioOutBuffer* rel = NULL;
                 u32 rel_cnt = 0;
                 audoutWaitPlayFinish(&rel, &rel_cnt, AUDOUT_MAX_DELAY);
@@ -542,7 +543,7 @@ static void audio_thread_fn(void* arg) {
 
             if (R_SUCCEEDED(audoutAppendAudioOutBuffer(&g_aud_buf[buf_idx]))) {
                 queued_cnt++;
-                buf_idx ^= 1;
+                buf_idx = (buf_idx + 1) % AUDOUT_NUM_BUFS;
                 played_out_frames += (uint64_t)filled;
 
                 double cur_p = base_sec + (double)played_out_frames / (double)OUT_RATE;

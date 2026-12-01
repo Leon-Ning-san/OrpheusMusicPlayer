@@ -22,7 +22,11 @@
 #define CHUNK_FRAMES  4096
 #define OUT_RATE      48000
 #define SPEC_N        2048
+#ifdef __SWITCH__
+#define QUEUE_TARGET  (48000 * 2 * 2 * 60 / 100)  // Switch 保持 ~600ms 缓冲，防止软渲染/封面解码掉帧爆音
+#else
 #define QUEUE_TARGET  (48000 * 2 * 2 * 15 / 100)  // keep ~150ms queued (bytes)
+#endif
 
 // ---------------- ring buffer (decoder thread -> main thread) ----------------
 static int16_t* ring = NULL;
@@ -277,7 +281,11 @@ int audio_init(void) {
     want.freq = OUT_RATE;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
+#ifdef __SWITCH__
+    want.samples = 2048;
+#else
     want.samples = 1024;
+#endif
     want.callback = NULL;
     sdl_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     diag_dev_open = sdl_dev ? 1 : 0;
@@ -437,7 +445,11 @@ int audio_resume_device(void) {
     want.freq = OUT_RATE;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
+#ifdef __SWITCH__
+    want.samples = 2048;
+#else
     want.samples = 1024;
+#endif
     want.callback = NULL;
     for (int tries = 0; tries < 10; tries++) {
         sdl_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
@@ -502,8 +514,14 @@ void audio_pump(void) {
     if (!sdl_dev) return;
     uint32_t queued = SDL_GetQueuedAudioSize(sdl_dev);
     if (queued >= QUEUE_TARGET) return;
-    int want = (int)((QUEUE_TARGET - queued) / 4);
-    if (want > 4096) want = 4096;
+    int total_want = (int)((QUEUE_TARGET - queued) / 4);
+#ifdef __SWITCH__
+    while (total_want > 0) {
+        int want = total_want > 4096 ? 4096 : total_want;
+#else
+    {
+        int want = total_want > 4096 ? 4096 : total_want;
+#endif
 
     int16_t buf[4096 * 2];
     plat_mutex_lock(&ringmtx);
@@ -517,16 +535,18 @@ void audio_pump(void) {
         ring_r++;
     }
     plat_mutex_unlock(&ringmtx);
-    if (want <= 0) return;
+    if (want <= 0) break;
 
     SDL_QueueAudio(sdl_dev, buf, (Uint32)want * 4);
     total_queued_bytes += (uint64_t)want * 4;
+    total_want -= want;
 
     for (int i = 0; i < want; i++) {
         uint64_t w = spec_w % (uint64_t)SPEC_N;
         spec_hist[(size_t)w * 2 + 0] = buf[i * 2 + 0];
         spec_hist[(size_t)w * 2 + 1] = buf[i * 2 + 1];
         spec_w++;
+    }
     }
 #else
     if (!hwo) return;

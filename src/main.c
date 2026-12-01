@@ -3824,7 +3824,7 @@ int main(int argc, char** argv) {
             BTN_STICK_R_UP | BTN_STICK_R_DOWN | BTN_STICK_R_LEFT | BTN_STICK_R_RIGHT);
 
         if (down & BTN_PLUS) {
-            if (!be_is_desktop() && bg_auto_handoff && playing_idx >= 0 && !audio_paused() && bg_refresh_connection()) {
+            if (!be_is_desktop() && g_bg_available && bg_auto_handoff && playing_idx >= 0 && !audio_paused()) {
                 bg_handoff_and_exit();
             }
             break;
@@ -3977,10 +3977,12 @@ int main(int argc, char** argv) {
                 fade_time = 0.0f; fade_mode = 0;
             }
         }
+        audio_pump();
         uint32_t* fb = be_begin(&stride);
         if (be_is_desktop()) draw_desktop_ui();
         else if (ui_state == UI_LIST) draw_list();
         else draw_player();
+        audio_pump();
 
         draw_volume_overlay();
 

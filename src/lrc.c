@@ -1848,6 +1848,8 @@ static double g_onl_dur = 0;
 static int g_onl_ready_id = 0;
 static Lyrics* g_onl_ready_lyr = NULL;
 
+static volatile int g_onl_in_net = 0;
+
 static void online_worker_fn(void* arg) {
     (void)arg;
     while (!g_onl_stop) {
@@ -1871,8 +1873,11 @@ static void online_worker_fn(void* arg) {
             continue;
         }
 
+        g_onl_in_net = 1;
         const char* src = "在线歌词";
         char* raw = fetch_online_lrc_text(title, artist, dur, &src);
+        g_onl_in_net = 0;
+        if (g_onl_stop) { free(raw); break; }
         Lyrics* parsed = NULL;
         if (raw) {
             parsed = parse_lyrics_utf8(raw, src);
@@ -1953,7 +1958,10 @@ int lyrics_online_busy(int req_id) {
 void lyrics_shutdown_online(void) {
     if (g_onl_inited) {
         g_onl_stop = 1;
-        plat_thread_join(&g_onl_th);
+        // 若后台线程正在阻塞联网请求，不卡死主程序退出；仅在空闲时 join
+        if (!g_onl_in_net) {
+            plat_thread_join(&g_onl_th);
+        }
         if (g_onl_ready_lyr) {
             lyrics_free(g_onl_ready_lyr);
             g_onl_ready_lyr = NULL;
@@ -1961,8 +1969,10 @@ void lyrics_shutdown_online(void) {
         g_onl_inited = 0;
     }
 #ifdef __SWITCH__
-    if (g_sw_ssl_ok)  { sslExit();    g_sw_ssl_ok  = 0; }
-    if (g_sw_sock_ok) { socketExit(); g_sw_sock_ok = 0; }
+    if (!g_onl_in_net) {
+        if (g_sw_ssl_ok)  { sslExit();    g_sw_ssl_ok  = 0; }
+        if (g_sw_sock_ok) { socketExit(); g_sw_sock_ok = 0; }
+    }
 #endif
 }
 
