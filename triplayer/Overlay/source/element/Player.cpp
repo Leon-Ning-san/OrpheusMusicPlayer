@@ -249,44 +249,49 @@ namespace Element {
         }
         nextY += this->getWidth() * 0.875;
 
+        const tsl::gfx::Color colorText(0xF, 0xF, 0xF, 0xF);
+        const tsl::gfx::Color colorDesc(0xA, 0xA, 0xA, 0xF);
+        const tsl::gfx::Color colorHandle(0x6, 0x6, 0x6, 0xF);
+        const tsl::gfx::Color colorHighlight(0x5, 0xC, 0xA, 0xF);
+
         // Song title (centered)
         dimensions = renderer->drawString(this->title.c_str(), false, 0, 0, TITLE_FONT_SIZE, 0x0);
-        renderer->drawString(this->title.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, TITLE_FONT_SIZE, tsl::style::color::ColorText);
+        renderer->drawString(this->title.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, TITLE_FONT_SIZE, colorText);
         nextY += dimensions.second * 1.3;
 
         // Song artist(s) (centered)
         dimensions = renderer->drawString(this->artist.c_str(), false, 0, 0, ARTIST_FONT_SIZE, 0x0);
-        renderer->drawString(this->artist.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, ARTIST_FONT_SIZE, tsl::style::color::ColorDescription);
+        renderer->drawString(this->artist.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, ARTIST_FONT_SIZE, colorDesc);
         nextY += dimensions.second * 2;
 
         // Position (get width to right align)
         dimensions = renderer->drawString(this->position.c_str(), false, 0, 0, TIME_FONT_SIZE, 0x0);
-        renderer->drawString(this->position.c_str(), false, this->getX() + this->getWidth() * 0.15 - dimensions.first, nextY, TIME_FONT_SIZE, tsl::style::color::ColorText);
+        renderer->drawString(this->position.c_str(), false, this->getX() + this->getWidth() * 0.15 - dimensions.first, nextY, TIME_FONT_SIZE, colorText);
 
         // Duration
-        renderer->drawString(this->duration.c_str(), false, this->getX() + this->getWidth() * 0.85, nextY, TIME_FONT_SIZE, tsl::style::color::ColorText);
+        renderer->drawString(this->duration.c_str(), false, this->getX() + this->getWidth() * 0.85, nextY, TIME_FONT_SIZE, colorText);
         nextY -= 6;
 
         // Straight progress bar (guarded against division by zero)
-        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, this->getWidth() * 0.6, 4, tsl::style::color::ColorHandle);
+        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, this->getWidth() * 0.6, 4, colorHandle);
         double frac = (this->durationSecs > 0)
             ? (static_cast<double>(this->positionSecs) / static_cast<double>(this->durationSecs))
             : 0.0;
         if (frac < 0.0) frac = 0.0;
         if (frac > 1.0) frac = 1.0;
-        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, (this->getWidth() * 0.6) * frac, 4, tsl::style::color::ColorHighlight);
+        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, (this->getWidth() * 0.6) * frac, 4, colorHighlight);
 
         // Show play/pause button based on state
         this->play->showAltImage(this->playing);
         this->play->frame(renderer);
 
         // Show repeat icon and colour based on state
-        this->repeat->setColour(this->repeatOn ? tsl::style::color::ColorHighlight : tsl::style::color::ColorHandle);
+        this->repeat->setColour(this->repeatOn ? colorHighlight : colorHandle);
         this->repeat->showAltImage(this->repeatOne);
         this->repeat->frame(renderer);
 
         // Set shuffle colour based on if it's on or not
-        this->shuffle->setColour(this->shuffled ? tsl::style::color::ColorHighlight : tsl::style::color::ColorHandle);
+        this->shuffle->setColour(this->shuffled ? colorHighlight : colorHandle);
         this->shuffle->frame(renderer);
 
         // Simply draw other buttons
