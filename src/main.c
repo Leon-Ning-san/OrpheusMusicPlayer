@@ -3778,19 +3778,16 @@ int main(int argc, char** argv) {
     size_t font_len = (size_t)(font_ttf_end - font_ttf_start);
     font = font_load(font_ttf_start, font_len);
 
-    // 启动后立即绘制首帧欢迎界面并分段提示进度，避免扫描或接力阶段假死
-    draw_boot_status("1/4 正在初始化界面与封面资源…");
+    // 启动后立即绘制首帧欢迎界面并分段提示进度，避免扫描假死
+    draw_boot_status("1/3 正在初始化界面与封面资源…");
     build_poster_thumbs();
 
-    draw_boot_status("2/4 正在扫描存储卡音乐目录…");
+    draw_boot_status("2/3 正在扫描存储卡音乐目录…");
     tracks = (Track*)calloc(MAX_TRACKS, sizeof(Track));
     scan_library(0);
     memset(&meta, 0, sizeof(meta));
 
-    draw_boot_status("3/4 正在检测后台听歌模块…");
-    bg_try_takeover_on_launch();
-
-    draw_boot_status("4/4 正在进入播放器主界面…");
+    draw_boot_status("3/3 正在进入播放器主界面…");
 
     const char* init_drop = be_poll_dropped_path();
     if (init_drop) handle_dropped_path(init_drop);
