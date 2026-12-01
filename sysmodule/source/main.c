@@ -12,15 +12,15 @@
 #include "decode.h"
 #include "util.h"
 
-/* 超轻量 320 KiB 静态堆（对标 sys-tune）：适配 Atmosphère HOS 19/20/21+ 紧凑 System 内存池 */
-#define INNER_HEAP_SIZE 0x50000
+/* 超轻量 256 KiB 静态堆（对标 sys-tune）：适配 Atmosphère HOS 19/20/21+ 紧凑 System 内存池 */
+#define INNER_HEAP_SIZE 0x40000
 
 #define OUT_RATE        48000
 #define AUDOUT_FRAMES   2048
 #define AUDOUT_BYTES    (AUDOUT_FRAMES * 2 * (int)sizeof(int16_t)) /* 8192 = 2 * 0x1000 */
 #define DEC_CHUNK       1024
 #define MAX_SESSIONS    8
-#define QUEUE_POOL_SIZE 49152 /* 48 KiB 紧凑路径池，足够容纳 512 首曲目路径 */
+#define QUEUE_POOL_SIZE 32768 /* 32 KiB 紧凑路径池 */
 
 u32 __nx_applet_type = AppletType_None;
 u32 __nx_fs_num_sessions = 1;
@@ -79,7 +79,7 @@ static uint32_t g_queue_pool_used = 0;
 static uint32_t g_queue_count     = 0;
 static int32_t  g_queue_index     = -1;
 
-static alignas(0x1000) u8 g_audio_stack[0x6000];
+static alignas(0x1000) u8 g_audio_stack[0x5000];
 
 static Mutex    g_state_mtx;
 static volatile int g_running = 1;

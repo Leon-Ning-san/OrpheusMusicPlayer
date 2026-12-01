@@ -1360,10 +1360,38 @@ static char* decode_http_chunked(const char* body, size_t blen, size_t* out_len)
 }
 #endif
 
+#ifdef __SWITCH__
+static int g_sw_net_tried = 0;
+static int g_sw_sock_ok   = 0;
+static int g_sw_ssl_ok    = 0;
+
+static int sw_ensure_net(void) {
+    if (g_sw_net_tried) return (g_sw_sock_ok && g_sw_ssl_ok) ? 1 : 0;
+    g_sw_net_tried = 1;
+    static const SocketInitConfig s_sock_cfg = {
+        .tcp_tx_buf_size     = 0x4000,
+        .tcp_rx_buf_size     = 0x8000,
+        .tcp_tx_buf_max_size = 0x10000,
+        .tcp_rx_buf_max_size = 0x20000,
+        .udp_tx_buf_size     = 0,
+        .udp_rx_buf_size     = 0,
+        .sb_efficiency       = 1,
+        .num_bsd_sessions    = 1,
+        .bsd_service_type    = BsdServiceType_User,
+    };
+    g_sw_sock_ok = R_SUCCEEDED(socketInitialize(&s_sock_cfg)) ? 1 : 0;
+    if (g_sw_sock_ok) {
+        g_sw_ssl_ok = R_SUCCEEDED(sslInitialize(1)) ? 1 : 0;
+    }
+    return (g_sw_sock_ok && g_sw_ssl_ok) ? 1 : 0;
+}
+#endif
+
 static int http_get_utf8(const char* host, const char* path_query, char** out_buf, size_t* out_len) {
     *out_buf = NULL;
     *out_len = 0;
 #ifdef __SWITCH__
+    if (!sw_ensure_net()) return 0;
     if (!host || !host[0] || !path_query || !path_query[0]) return 0;
     size_t hlen = strlen(host);
     if (hlen >= 255) return 0;
@@ -1923,14 +1951,19 @@ int lyrics_online_busy(int req_id) {
 }
 
 void lyrics_shutdown_online(void) {
-    if (!g_onl_inited) return;
-    g_onl_stop = 1;
-    plat_thread_join(&g_onl_th);
-    if (g_onl_ready_lyr) {
-        lyrics_free(g_onl_ready_lyr);
-        g_onl_ready_lyr = NULL;
+    if (g_onl_inited) {
+        g_onl_stop = 1;
+        plat_thread_join(&g_onl_th);
+        if (g_onl_ready_lyr) {
+            lyrics_free(g_onl_ready_lyr);
+            g_onl_ready_lyr = NULL;
+        }
+        g_onl_inited = 0;
     }
-    g_onl_inited = 0;
+#ifdef __SWITCH__
+    if (g_sw_ssl_ok)  { sslExit();    g_sw_ssl_ok  = 0; }
+    if (g_sw_sock_ok) { socketExit(); g_sw_sock_ok = 0; }
+#endif
 }
 
 Lyrics* lyrics_load_ex(const char* media_path, const char* title, const char* artist) {

@@ -890,6 +890,11 @@ static int should_skip_dir(const char* name) {
     };
     for (unsigned i = 0; i < sizeof(skip_hashes) / sizeof(skip_hashes[0]); i++)
         if (h == skip_hashes[i]) return 1;
+    if (!strcasecmp(name, "roms") || !strcasecmp(name, "nsp") || !strcasecmp(name, "xci") ||
+        !strcasecmp(name, "mods") || !strcasecmp(name, "titles") || !strcasecmp(name, "contents") ||
+        !strcasecmp(name, "logs") || !strcasecmp(name, "crash_reports") || !strcasecmp(name, "fatal_reports") ||
+        !strcasecmp(name, "erpt_reports") || !strcasecmp(name, "save") || !strcasecmp(name, "saves") ||
+        !strcasecmp(name, "ppsspp") || !strcasecmp(name, "pppsspp")) return 1;
     return 0;
 }
 
@@ -3734,6 +3739,25 @@ int main(int argc, char** argv) {
     if (be_is_desktop()) ori_locked = 1;
     size_t font_len = (size_t)(font_ttf_end - font_ttf_start);
     font = font_load(font_ttf_start, font_len);
+
+    // 启动后立即绘制首帧欢迎界面，避免扫描 SD 卡曲库期间长时间黑屏
+    if (!be_is_desktop() && screen) {
+        int s0 = 0;
+        uint32_t* fb0 = be_begin(&s0);
+        if (fb0) {
+            canvas_clear(screen, C_BODY);
+            fill_round_rect_aa(screen, LCD_X, LCD_Y, LCD_W, LCD_H, 24, C_SURFACE);
+            if (font) {
+                draw_text_centered(screen, font, 28.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 - 28, C_TXT, "Sirène");
+                draw_text_centered(screen, font, 15.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 + 16, C_TXT2, "正在扫描存储卡曲库，请稍候…");
+            }
+            int cw0 = screen->w < s0 ? screen->w : s0;
+            for (int y = 0; y < screen->h; y++) {
+                memcpy(fb0 + (size_t)y * s0, screen->px + (size_t)y * screen->w, (size_t)cw0 * 4);
+            }
+            be_end();
+        }
+    }
 
     build_poster_thumbs();
 

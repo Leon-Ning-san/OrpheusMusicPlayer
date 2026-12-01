@@ -4,8 +4,6 @@
 
 static Framebuffer fb;
 static PadState pad;
-static int g_sock_ok = 0;
-static int g_ssl_ok  = 0;
 
 int be_init(void) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -16,28 +14,10 @@ int be_init(void) {
     // 否则按行 memcpy 写入的数据在屏幕上会错乱/无法显示。
     rc = framebufferMakeLinear(&fb);
     if (R_FAILED(rc)) return -1;
-    // 使用极轻量 Socket 配置初始化网络与 TLS（避免相册模式占用过多传输内存；离线时静默降级）
-    static const SocketInitConfig s_sock_cfg = {
-        .tcp_tx_buf_size     = 0x4000,
-        .tcp_rx_buf_size     = 0x8000,
-        .tcp_tx_buf_max_size = 0x10000,
-        .tcp_rx_buf_max_size = 0x20000,
-        .udp_tx_buf_size     = 0,
-        .udp_rx_buf_size     = 0,
-        .sb_efficiency       = 1,
-        .num_bsd_sessions    = 1,
-        .bsd_service_type    = BsdServiceType_User,
-    };
-    g_sock_ok = R_SUCCEEDED(socketInitialize(&s_sock_cfg)) ? 1 : 0;
-    if (g_sock_ok) {
-        g_ssl_ok = R_SUCCEEDED(sslInitialize(1)) ? 1 : 0;
-    }
     return 0;
 }
 
 void be_exit(void) {
-    if (g_ssl_ok)  { sslExit();    g_ssl_ok  = 0; }
-    if (g_sock_ok) { socketExit(); g_sock_ok = 0; }
     framebufferClose(&fb);
 }
 
