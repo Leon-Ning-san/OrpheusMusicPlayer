@@ -1,4 +1,4 @@
-# Sirène 掌机 Homebrew 详细使用教程与排障手册（v1.2.10）
+# Sirène 掌机 Homebrew 详细使用教程与排障手册（v1.3.0）
 
 > [!NOTE]
 > 本文档仅适用于开源自制软件 **Sirène**（基于 `devkitA64` / `libnx` 独立编写），请同时阅读根目录 [DISCLAIMER.md](../DISCLAIMER.md)。软件不内置任何受版权保护的音频内容，仅用于播放用户个人合法持有的本地音频文件。
@@ -20,13 +20,13 @@
 
 ## 1. 组件构成与工作原理
 
-Sirène 掌机完整套件（`Sirene-v1.2.10-Homebrew-Full.zip`）由三个相互协作的开源组件构成：
+Sirène 掌机完整套件（`Sirene-v1.3.0-Homebrew-Full.zip`）由三个相互协作的开源组件构成：
 
 | 组件 | 存储卡路径 | 作用说明 | 是否必装 |
 | :--- | :--- | :--- | :--- |
-| **`Sirene.nro`** | `sdmc:/switch/Sirene/Sirene.nro` | 主音乐播放器：Click Wheel 转盘 UI、专辑封面、双语滚动歌词、在线歌词匹配、红心收藏、软键盘搜索 | **必装** |
-| **`sys-sirene`** | `sdmc:/atmosphere/contents/4200000000051234/exefs.nsp` | 超轻量后台音频系统模块（320 KiB 静态堆，总内存 < 0.7 MiB，适配 HOS 19/20/21+ 紧凑系统池）：让你按 `HOME` 回桌面或游玩游戏时音乐不中断 | 仅需后台听歌时必装（**强烈推荐**） |
-| **`SireneOverlay.ovl`** | `sdmc:/switch/.overlays/SireneOverlay.ovl` | Tesla / Ultrahand 游戏内快捷浮层：无需切出游戏即可暂停、切歌、快进退、调音量与选曲 | 配合 `sys-sirene` 强烈推荐 |
+| **`Sirene.nro`** | `sdmc:/switch/Sirene/Sirene.nro` | 主音乐播放器：Click Wheel 转盘 UI、专辑封面、双语滚动歌词、在线歌词匹配、红心收藏、软键盘搜索与原生 `libnx` `audout` 直出音频引擎 | **必装** |
+| **`sys-sirene`** | `sdmc:/atmosphere/contents/4200000000051234/exefs.nsp` | 超轻量后台音频系统模块（256 KiB 静态堆，总内存 < 0.7 MiB，支持 `FsPriority_Realtime`、休眠保护与耳机拔出自动暂停，适配 HOS 19/20/21+）：按 `HOME` 或进游戏音乐不中断 | 仅需后台听歌时必装（**强烈推荐**） |
+| **`SireneOverlay.ovl`** | `sdmc:/switch/.overlays/SireneOverlay.ovl` | Tesla / Ultrahand 游戏内快捷浮层：无需切出游戏即可暂停、切歌、快进退、调音量与选曲（首次打开空队列时自动扫描曲库） | 配合 `sys-sirene` 强烈推荐 |
 
 > **为什么单独只装 `.nro` 无法后台听歌？**
 > 掌机系统出于资源管理策略，会在按下 `HOME` 键或启动其他应用/游戏时暂停前台 `.nro` 进程并回收其音频通道。安装 `sys-sirene` 后，当你离开 `Sirène.nro` 时，播放器会自动把歌单与精确播放进度移交给 `sys-sirene` 继续解码输出；回到 `Sirène.nro` 时再无缝接回前台。
@@ -37,7 +37,7 @@ Sirène 掌机完整套件（`Sirene-v1.2.10-Homebrew-Full.zip`）由三个相�
 
 ### 2.1 首次安装（完整包 · 推荐）
 
-1. 前往 [GitHub Releases 最新版本](https://github.com/Leon-Ning-san/SirenMusicPlayer/releases/latest) 下载 **`Sirene-v1.2.10-Homebrew-Full.zip`**。
+1. 前往 [GitHub Releases 最新版本](https://github.com/Leon-Ning-san/SirenMusicPlayer/releases/latest) 下载 **`Sirene-v1.3.0-Homebrew-Full.zip`**。
 2. 将掌机 SD 卡插入电脑（或通过 Hekate UMS / MTP / FTP 连接电脑）。
 3. 将压缩包内的 `atmosphere` 与 `switch` 两个文件夹**直接解压合并到 SD 卡根目录**（提示文件夹已存在时选择**合并/覆盖**）。
 4. 检查以下 5 个关键文件均已就位：
@@ -65,13 +65,13 @@ Sirène 掌机完整套件（`Sirene-v1.2.10-Homebrew-Full.zip`）由三个相�
 
 如果只需要前台听歌与双语歌词，不需要切去游戏听歌：
 
-1. 下载 **`Sirene-v1.2.10-Switch.nro`**。
+1. 下载 **`Sirene-v1.3.0-Switch.nro`**。
 2. 重命名为 `Sirene.nro` 后放入 `sdmc:/switch/Sirene/Sirene.nro`（或 `sdmc:/switch/Sirene.nro`）。
 3. 无需重启，直接在 Homebrew Menu 中启动即可。
 
 ### 2.3 从旧版本升级
 
-- 直接用新版 `Sirene-v1.2.10-Homebrew-Full.zip` 解压覆盖原文件并**重启主机**即可。
+- 直接用新版 `Sirene-v1.3.0-Homebrew-Full.zip` 解压覆盖原文件并**重启主机**即可。
 - 你的个人设置（`sdmc:/Sirene/settings.cfg`）、红心收藏（`sdmc:/Sirene/favorites.cfg`）与在线歌词缓存（`sdmc:/Sirene/lyrics_cache/`）均保存在独立目录，**升级不会被清除**。
 - 如果旧版本是从 `sdmc:/Siren/` 升级而来，程序会自动兼容读取旧版配置并平滑迁移到 `sdmc:/Sirene/`。
 
@@ -248,7 +248,7 @@ Sirène 掌机完整套件（`Sirene-v1.2.10-Homebrew-Full.zip`）由三个相�
 
 ### Q1：按 `HOME` 回桌面或进游戏后音乐停止了？
 请按顺序逐项检查：
-1. 确认下载的是 **`Sirene-v1.2.10-Homebrew-Full.zip`**，而不是单独的 `.nro`。
+1. 确认下载的是 **`Sirene-v1.3.0-Homebrew-Full.zip`**，而不是单独的 `.nro`。
 2. 确认 SD 卡中存在：
    - `sdmc:/atmosphere/contents/4200000000051234/exefs.nsp`
    - `sdmc:/atmosphere/contents/4200000000051234/flags/boot2.flag`

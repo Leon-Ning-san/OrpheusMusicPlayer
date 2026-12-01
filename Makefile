@@ -17,7 +17,7 @@ INCLUDES := src deps common
 APP_TITLE := Sirène
 APP_DESCRIPTION := Minimalist local audio player for UI & audio study
 APP_AUTHOR := Sirène
-APP_VERSION := 1.2.10
+APP_VERSION := 1.3.0
 APP_ICON := icon.jpg
 
 #---------------------------------------------------------------------------------
@@ -35,7 +35,7 @@ ASFLAGS := -g $(ARCH)
 
 LDFLAGS = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS := -lSDL2 -lEGL -lstdc++ -lglapi -ldrm_nouveau -lnx -lpthread -lm
+LIBS := -lnx -lpthread -lm
 
 PORTLIBS := $(DEVKITPRO)/portlibs/switch
 LIBDIRS := $(PORTLIBS) $(DEVKITPRO)/libnx

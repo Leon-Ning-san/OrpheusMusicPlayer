@@ -11,7 +11,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 APP_TITLE   := Sirène Overlay
 APP_AUTHOR  := Sirène
-APP_VERSION := 1.2.10
+APP_VERSION := 1.3.0
 
 TARGET   := SireneOverlay
 BUILD    := build

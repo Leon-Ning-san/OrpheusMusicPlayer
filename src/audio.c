@@ -9,6 +9,10 @@
 #if defined(_WIN32) && !defined(USE_SDL_AUDIO)
 #define AUDIO_USE_WINMM 1
 #include <mmsystem.h>
+#elif defined(__SWITCH__)
+#define AUDIO_USE_SWITCH 1
+#include <switch.h>
+#include <stdalign.h>
 #else
 #define AUDIO_USE_SDL 1
 #include <SDL2/SDL.h>
@@ -22,20 +26,21 @@
 #define CHUNK_FRAMES  4096
 #define OUT_RATE      48000
 #define SPEC_N        2048
-#ifdef __SWITCH__
-#define QUEUE_TARGET  (48000 * 2 * 2 * 60 / 100)  // Switch 保持 ~600ms 缓冲，防止软渲染/封面解码掉帧爆音
-#else
 #define QUEUE_TARGET  (48000 * 2 * 2 * 15 / 100)  // keep ~150ms queued (bytes)
-#endif
 
-// ---------------- ring buffer (decoder thread -> main thread) ----------------
+// ---------------- ring buffer (decoder thread -> output thread) ----------------
 static int16_t* ring = NULL;
 static volatile uint64_t ring_w = 0;
 static volatile uint64_t ring_r = 0;
 static PlatMutex ringmtx;
 
-static uint64_t ring_count(void) { return ring_w - ring_r; }
-static uint64_t ring_free(void) { return (uint64_t)RING_FRAMES - (ring_w - ring_r); }
+static uint64_t ring_count(void) {
+    return __atomic_load_n(&ring_w, __ATOMIC_ACQUIRE) - __atomic_load_n(&ring_r, __ATOMIC_ACQUIRE);
+}
+static uint64_t ring_free(void) {
+    uint64_t used = ring_count();
+    return (used < (uint64_t)RING_FRAMES) ? ((uint64_t)RING_FRAMES - used) : 0;
+}
 
 // ---------------- decoder thread state ----------------
 static PlatThread decThread;
@@ -68,6 +73,22 @@ static volatile int cmd_seek_ok = 0;
 // ---------------- audio output device ----------------
 #if AUDIO_USE_SDL
 static SDL_AudioDeviceID sdl_dev = 0;
+#elif AUDIO_USE_SWITCH
+#define SW_NUM_BUFS   4
+#define SW_BUF_FRAMES 4096
+#define SW_BUF_BYTES  (SW_BUF_FRAMES * 2 * (int)sizeof(int16_t))
+static alignas(0x1000) int16_t sw_pcm[SW_NUM_BUFS][SW_BUF_FRAMES * 2];
+static AudioOutBuffer sw_buf[SW_NUM_BUFS];
+static uint32_t sw_buf_frames[SW_NUM_BUFS];
+static int sw_inflight[SW_NUM_BUFS];
+static int sw_in_head = 0, sw_in_tail = 0, sw_in_cnt = 0;
+static int sw_next_buf = 0;
+static Thread swAudioThread;
+static volatile int sw_thread_ok = 0;
+static volatile int sw_aud_open = 0;
+static volatile int sw_hold_reset = 0;
+static volatile int sw_suspended = 0;
+static volatile uint32_t sw_queued_bytes = 0;
 #else
 #define WIN_BUFS 12
 #define WIN_BUF_FRAMES 2048
@@ -111,10 +132,11 @@ static void push_ring_frame(int16_t l, int16_t r) {
         fade_in_rem--;
     }
     plat_mutex_lock(&ringmtx);
-    uint64_t idx = ring_w % (uint64_t)RING_FRAMES;
+    uint64_t cur_w = __atomic_load_n(&ring_w, __ATOMIC_RELAXED);
+    uint64_t idx = cur_w % (uint64_t)RING_FRAMES;
     ring[(size_t)idx * 2 + 0] = l;
     ring[(size_t)idx * 2 + 1] = r;
-    ring_w++;
+    __atomic_store_n(&ring_w, cur_w + 1, __ATOMIC_RELEASE);
     out_total++;
     plat_mutex_unlock(&ringmtx);
 }
@@ -123,6 +145,10 @@ static void push_chunk(const int16_t* chunk, int frames, int channels) {
     if (frames <= 0) return;
     double step = (double)(a_rate > 0 ? a_rate : OUT_RATE) / (double)OUT_RATE;
     long need = (long)((double)frames / step) + 8;
+    for (int waits = 0; waits < 50 && thrun && (long)ring_free() < need; waits++) {
+        if (__atomic_load_n(&cmd_seq, __ATOMIC_SEQ_CST) != cmd_done) return;
+        plat_sleep_ms(2);
+    }
     long avail = (long)ring_free();
     if (avail < need) need = avail;
     if (need <= 0) return;
@@ -165,12 +191,14 @@ static void push_chunk(const int16_t* chunk, int frames, int channels) {
     rs_pos -= (double)frames;
     if (outn > 0) {
         plat_mutex_lock(&ringmtx);
+        uint64_t cur_w = __atomic_load_n(&ring_w, __ATOMIC_RELAXED);
         for (long i = 0; i < outn; i++) {
-            uint64_t idx = ring_w % (uint64_t)RING_FRAMES;
+            uint64_t idx = cur_w % (uint64_t)RING_FRAMES;
             ring[(size_t)idx * 2 + 0] = tmp[(size_t)i * 2 + 0];
             ring[(size_t)idx * 2 + 1] = tmp[(size_t)i * 2 + 1];
-            ring_w++;
+            cur_w++;
         }
+        __atomic_store_n(&ring_w, cur_w, __ATOMIC_RELEASE);
         out_total += (uint64_t)outn;
         plat_mutex_unlock(&ringmtx);
     }
@@ -186,7 +214,8 @@ static void decoder_thread(void* arg) {
             if (cmd_is_play) {
                 dec_close(&dec);
                 plat_mutex_lock(&ringmtx);
-                ring_w = ring_r = 0;
+                __atomic_store_n(&ring_w, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&ring_r, 0, __ATOMIC_RELEASE);
                 out_total = 0;
                 plat_mutex_unlock(&ringmtx);
                 dec_eof = 0;
@@ -210,7 +239,8 @@ static void decoder_thread(void* arg) {
                 int ok = (dec.fmt != FMT_NONE && dec_seek(&dec, cmd_seek_frame) == 0) ? 1 : 0;
                 if (ok) {
                     plat_mutex_lock(&ringmtx);
-                    ring_w = ring_r = 0;
+                    __atomic_store_n(&ring_w, 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&ring_r, 0, __ATOMIC_RELEASE);
                     out_total = 0;
                     plat_mutex_unlock(&ringmtx);
                     dec_eof = 0;
@@ -227,7 +257,12 @@ static void decoder_thread(void* arg) {
         if (a_status == 2 && !a_paused && !dec_eof && dec.fmt != FMT_NONE) {
             uint64_t max_out = (uint64_t)((double)CHUNK_FRAMES * (double)OUT_RATE / (double)(a_rate > 0 ? a_rate : OUT_RATE)) + 64;
             if (max_out > (uint64_t)(RING_FRAMES / 2)) max_out = (uint64_t)(RING_FRAMES / 2);
-            if (ring_free() >= max_out) {
+#if AUDIO_USE_SWITCH
+            const uint64_t reserve = (uint64_t)(SW_NUM_BUFS * SW_BUF_FRAMES);
+#else
+            const uint64_t reserve = 0;
+#endif
+            if (ring_free() >= max_out + reserve) {
                 int got = dec_read(&dec, chunk, CHUNK_FRAMES);
                 if (got <= 0) {
                     if (rs_has_last && ring_free() >= 1) {
@@ -270,6 +305,192 @@ static uint32_t win_queued_bytes(void) {
 }
 #endif
 
+#if AUDIO_USE_SWITCH
+static void sw_update_queued_bytes(void) {
+    uint32_t bytes = 0;
+    for (int i = 0; i < sw_in_cnt; i++) {
+        int bi = sw_inflight[(sw_in_head + i) % SW_NUM_BUFS];
+        bytes += sw_buf_frames[bi] * 4u;
+    }
+    __atomic_store_n(&sw_queued_bytes, bytes, __ATOMIC_RELEASE);
+}
+
+static void sw_reclaim_buffers(u64 timeout_ns) {
+    while (sw_in_cnt > 0) {
+        AudioOutBuffer* rel = NULL;
+        u32 rel_cnt = 0;
+        Result rc = audoutWaitPlayFinish(&rel, &rel_cnt, timeout_ns);
+        if (R_FAILED(rc) || rel_cnt == 0) break;
+        for (u32 i = 0; i < rel_cnt && sw_in_cnt > 0; i++) {
+            sw_in_head = (sw_in_head + 1) % SW_NUM_BUFS;
+            sw_in_cnt--;
+        }
+        timeout_ns = 0;
+    }
+    sw_update_queued_bytes();
+}
+
+static void sw_close_audout(int rewind_unplayed) {
+    if (!sw_aud_open) return;
+    sw_reclaim_buffers(0);
+    audoutStopAudioOut();
+    audoutExit();
+    if (rewind_unplayed && sw_in_cnt > 0) {
+        uint64_t unplayed = 0;
+        for (int i = 0; i < sw_in_cnt; i++) {
+            int bi = sw_inflight[(sw_in_head + i) % SW_NUM_BUFS];
+            unplayed += sw_buf_frames[bi];
+        }
+        plat_mutex_lock(&ringmtx);
+        uint64_t cur_r = __atomic_load_n(&ring_r, __ATOMIC_RELAXED);
+        uint64_t cur_w = __atomic_load_n(&ring_w, __ATOMIC_RELAXED);
+        if (unplayed > 0 && cur_r >= unplayed && (cur_w - (cur_r - unplayed)) <= (uint64_t)RING_FRAMES) {
+            __atomic_store_n(&ring_r, cur_r - unplayed, __ATOMIC_RELEASE);
+            uint64_t qb = __atomic_load_n(&total_queued_bytes, __ATOMIC_RELAXED);
+            uint64_t ubytes = unplayed * 4ULL;
+            __atomic_store_n(&total_queued_bytes, (qb > ubytes) ? (qb - ubytes) : 0, __ATOMIC_RELEASE);
+        }
+        plat_mutex_unlock(&ringmtx);
+    }
+    sw_in_head = sw_in_tail = sw_in_cnt = 0;
+    __atomic_store_n(&sw_queued_bytes, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&sw_aud_open, 0, __ATOMIC_RELEASE);
+    diag_dev_open = 0;
+}
+
+static void sw_audio_thread_fn(void* arg) {
+    (void)arg;
+    while (thrun) {
+        int hold = __atomic_load_n(&sw_hold_reset, __ATOMIC_ACQUIRE);
+        int susp = __atomic_load_n(&sw_suspended, __ATOMIC_ACQUIRE);
+        int want_open = thrun && !hold && !susp && (a_status == 2) && !a_paused;
+
+        if (!want_open) {
+            if (sw_aud_open) {
+                sw_close_audout(!hold && a_status == 2);
+            }
+            svcSleepThread(10000000ULL);
+            continue;
+        }
+
+        if (!sw_aud_open) {
+            Result rc = audoutInitialize();
+            if (R_SUCCEEDED(rc)) {
+                rc = audoutStartAudioOut();
+                if (R_FAILED(rc)) {
+                    audoutExit();
+                }
+            }
+            if (R_FAILED(rc)) {
+                snprintf(diag_last_error, sizeof(diag_last_error), "audout打开失败: 0x%x", (unsigned)rc);
+                svcSleepThread(40000000ULL);
+                continue;
+            }
+            sw_in_head = sw_in_tail = sw_in_cnt = 0;
+            sw_next_buf = 0;
+            __atomic_store_n(&sw_queued_bytes, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&sw_aud_open, 1, __ATOMIC_RELEASE);
+            diag_dev_open = 1;
+            diag_last_error[0] = '\0';
+        }
+
+        if (sw_in_cnt > 0) {
+            sw_reclaim_buffers(0);
+        }
+
+        while (sw_in_cnt >= SW_NUM_BUFS && thrun &&
+               !__atomic_load_n(&sw_hold_reset, __ATOMIC_ACQUIRE) &&
+               !__atomic_load_n(&sw_suspended, __ATOMIC_ACQUIRE) &&
+               !a_paused && a_status == 2) {
+            sw_reclaim_buffers(15000000ULL);
+        }
+        if (!thrun || __atomic_load_n(&sw_hold_reset, __ATOMIC_ACQUIRE) ||
+            __atomic_load_n(&sw_suspended, __ATOMIC_ACQUIRE) ||
+            a_paused || a_status != 2) {
+            continue;
+        }
+
+        int b = sw_next_buf;
+        int16_t* dst = sw_pcm[b];
+        plat_mutex_lock(&ringmtx);
+        uint64_t cur_r = __atomic_load_n(&ring_r, __ATOMIC_RELAXED);
+        uint64_t cur_w = __atomic_load_n(&ring_w, __ATOMIC_RELAXED);
+        uint64_t avail = (cur_w >= cur_r) ? (cur_w - cur_r) : 0;
+        int want = SW_BUF_FRAMES;
+        if ((uint64_t)want > avail) want = (int)avail;
+        float vol = a_volume;
+        for (int i = 0; i < want; i++) {
+            uint64_t idx = cur_r % (uint64_t)RING_FRAMES;
+            dst[i * 2 + 0] = (int16_t)(ring[(size_t)idx * 2 + 0] * vol);
+            dst[i * 2 + 1] = (int16_t)(ring[(size_t)idx * 2 + 1] * vol);
+            cur_r++;
+        }
+        if (want > 0) {
+            __atomic_store_n(&ring_r, cur_r, __ATOMIC_RELEASE);
+        }
+        plat_mutex_unlock(&ringmtx);
+
+        if (want <= 0) {
+            if (dec_eof && sw_in_cnt > 0) {
+                sw_reclaim_buffers(15000000ULL);
+            } else {
+                svcSleepThread(3000000ULL);
+            }
+            continue;
+        }
+
+        if (want < SW_BUF_FRAMES) {
+            memset(dst + want * 2, 0, (size_t)(SW_BUF_FRAMES - want) * 2 * sizeof(int16_t));
+        }
+
+        uint64_t sw = __atomic_load_n(&spec_w, __ATOMIC_RELAXED);
+        for (int i = 0; i < want; i++) {
+            uint64_t w = sw % (uint64_t)SPEC_N;
+            spec_hist[(size_t)w * 2 + 0] = dst[i * 2 + 0];
+            spec_hist[(size_t)w * 2 + 1] = dst[i * 2 + 1];
+            sw++;
+        }
+        __atomic_store_n(&spec_w, sw, __ATOMIC_RELEASE);
+
+        memset(&sw_buf[b], 0, sizeof(AudioOutBuffer));
+        sw_buf[b].buffer      = dst;
+        sw_buf[b].buffer_size = SW_BUF_BYTES;
+        sw_buf[b].data_size   = SW_BUF_BYTES;
+        sw_buf[b].data_offset = 0;
+        sw_buf_frames[b]      = (uint32_t)want;
+
+        __atomic_fetch_add(&total_queued_bytes, (uint64_t)want * 4ULL, __ATOMIC_RELEASE);
+        Result rc = audoutAppendAudioOutBuffer(&sw_buf[b]);
+        if (R_SUCCEEDED(rc)) {
+            sw_inflight[sw_in_tail] = b;
+            sw_in_tail = (sw_in_tail + 1) % SW_NUM_BUFS;
+            sw_in_cnt++;
+            sw_next_buf = (b + 1) % SW_NUM_BUFS;
+            sw_update_queued_bytes();
+        } else {
+            /* 回退刚才的读指针与计数并重建 audout（兼容休眠唤醒或底座切换） */
+            plat_mutex_lock(&ringmtx);
+            uint64_t r2 = __atomic_load_n(&ring_r, __ATOMIC_RELAXED);
+            if (r2 >= (uint64_t)want) __atomic_store_n(&ring_r, r2 - (uint64_t)want, __ATOMIC_RELEASE);
+            plat_mutex_unlock(&ringmtx);
+            uint64_t qb = __atomic_load_n(&total_queued_bytes, __ATOMIC_RELAXED);
+            uint64_t ubytes = (uint64_t)want * 4ULL;
+            __atomic_store_n(&total_queued_bytes, (qb > ubytes) ? (qb - ubytes) : 0, __ATOMIC_RELEASE);
+            sw_close_audout(1);
+            svcSleepThread(30000000ULL);
+        }
+    }
+    sw_close_audout(0);
+}
+
+static void sw_wait_audout_stopped(void) {
+    for (int i = 0; i < 60; i++) {
+        if (!__atomic_load_n(&sw_aud_open, __ATOMIC_ACQUIRE)) return;
+        plat_sleep_ms(2);
+    }
+}
+#endif
+
 // ---------------- public API ----------------
 int audio_init(void) {
 #if AUDIO_USE_SDL
@@ -281,16 +502,18 @@ int audio_init(void) {
     want.freq = OUT_RATE;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-#ifdef __SWITCH__
-    want.samples = 2048;
-#else
     want.samples = 1024;
-#endif
     want.callback = NULL;
     sdl_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     diag_dev_open = sdl_dev ? 1 : 0;
     if (sdl_dev == 0) { snprintf(diag_last_error, sizeof(diag_last_error), "音频设备打开失败: %s", SDL_GetError()); return -1; }
     SDL_PauseAudioDevice(sdl_dev, 0);
+#elif AUDIO_USE_SWITCH
+    diag_sdl_init = 0;
+    diag_dev_open = 0;
+    memset(sw_pcm, 0, sizeof(sw_pcm));
+    memset(sw_buf, 0, sizeof(sw_buf));
+    memset(sw_buf_frames, 0, sizeof(sw_buf_frames));
 #else
     WAVEFORMATEX wf;
     memset(&wf, 0, sizeof(wf));
@@ -321,12 +544,33 @@ int audio_init(void) {
         snprintf(diag_last_error, sizeof(diag_last_error), "解码线程创建失败");
         return -1;
     }
+#if AUDIO_USE_SWITCH
+    if (R_FAILED(threadCreate(&swAudioThread, sw_audio_thread_fn, NULL, NULL, 0x10000, 0x2B, -2))) {
+        snprintf(diag_last_error, sizeof(diag_last_error), "audout线程创建失败");
+        thrun = 0;
+        plat_thread_join(&decThread);
+        free(ring);
+        ring = NULL;
+        return -1;
+    }
+    threadStart(&swAudioThread);
+    sw_thread_ok = 1;
+#endif
     diag_thread = 1;
     return 0;
 }
 
 void audio_exit(void) {
     thrun = 0;
+#if AUDIO_USE_SWITCH
+    a_paused = 1;
+    __atomic_store_n(&sw_hold_reset, 1, __ATOMIC_RELEASE);
+    if (sw_thread_ok) {
+        threadWaitForExit(&swAudioThread);
+        threadClose(&swAudioThread);
+        sw_thread_ok = 0;
+    }
+#endif
     plat_thread_join(&decThread);
 #if AUDIO_USE_SDL
     if (sdl_dev) {
@@ -335,6 +579,8 @@ void audio_exit(void) {
         sdl_dev = 0;
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
+#elif AUDIO_USE_SWITCH
+    /* sw_audio_thread_fn exits cleanly after stopping audout */
 #else
     if (hwo) {
         waveOutReset(hwo);
@@ -360,9 +606,11 @@ static void wait_cmd_done(void) {
 
 static void reset_output(double base) {
     base_sec = base;
-    total_queued_bytes = 0;
+    __atomic_store_n(&total_queued_bytes, 0, __ATOMIC_RELEASE);
 #if AUDIO_USE_SDL
     if (sdl_dev) SDL_ClearQueuedAudio(sdl_dev);
+#elif AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_queued_bytes, 0, __ATOMIC_RELEASE);
 #else
     if (hwo) {
         waveOutReset(hwo);
@@ -376,6 +624,10 @@ static void reset_output(double base) {
 }
 
 int audio_play(const char* path) {
+#if AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_hold_reset, 1, __ATOMIC_RELEASE);
+    sw_wait_audout_stopped();
+#endif
     snprintf(cmd_path, sizeof(cmd_path), "%s", path);
     cmd_is_play = 1;
     a_paused = 0;
@@ -385,6 +637,8 @@ int audio_play(const char* path) {
     reset_output(0);
 #if AUDIO_USE_SDL
     if (sdl_dev) SDL_PauseAudioDevice(sdl_dev, 0);
+#elif AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_hold_reset, 0, __ATOMIC_RELEASE);
 #else
     if (hwo) waveOutRestart(hwo);
 #endif
@@ -396,14 +650,26 @@ int audio_seek(double sec) {
     if (sec < 0) sec = 0;
     double d = a_duration;
     if (d > 0.5 && sec > d - 0.25) sec = d - 0.25;
+#if AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_hold_reset, 1, __ATOMIC_RELEASE);
+    sw_wait_audout_stopped();
+#endif
     cmd_seek_frame = (uint64_t)(sec * (double)a_rate);
     cmd_is_play = 0;
     __atomic_store_n(&cmd_seek_ok, 0, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     __atomic_add_fetch(&cmd_seq, 1, __ATOMIC_SEQ_CST);
     wait_cmd_done();
-    if (!__atomic_load_n(&cmd_seek_ok, __ATOMIC_SEQ_CST)) return -1;
+    if (!__atomic_load_n(&cmd_seek_ok, __ATOMIC_SEQ_CST)) {
+#if AUDIO_USE_SWITCH
+        __atomic_store_n(&sw_hold_reset, 0, __ATOMIC_RELEASE);
+#endif
+        return -1;
+    }
     reset_output(sec);
+#if AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_hold_reset, 0, __ATOMIC_RELEASE);
+#endif
     return 0;
 }
 
@@ -411,6 +677,8 @@ void audio_pause(void) {
     a_paused = 1;
 #if AUDIO_USE_SDL
     if (sdl_dev) SDL_PauseAudioDevice(sdl_dev, 1);
+#elif AUDIO_USE_SWITCH
+    /* sw_audio_thread_fn releases audout and rewinds unplayed frames cleanly */
 #else
     if (hwo) waveOutPause(hwo);
 #endif
@@ -419,6 +687,9 @@ void audio_resume(void) {
     a_paused = 0;
 #if AUDIO_USE_SDL
     if (sdl_dev) SDL_PauseAudioDevice(sdl_dev, 0);
+#elif AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_suspended, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&sw_hold_reset, 0, __ATOMIC_RELEASE);
 #else
     if (hwo) waveOutRestart(hwo);
 #endif
@@ -433,6 +704,9 @@ void audio_suspend(void) {
         sdl_dev = 0;
         diag_dev_open = 0;
     }
+#elif AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_suspended, 1, __ATOMIC_RELEASE);
+    sw_wait_audout_stopped();
 #else
     if (hwo) waveOutPause(hwo);
 #endif
@@ -445,11 +719,7 @@ int audio_resume_device(void) {
     want.freq = OUT_RATE;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-#ifdef __SWITCH__
-    want.samples = 2048;
-#else
     want.samples = 1024;
-#endif
     want.callback = NULL;
     for (int tries = 0; tries < 10; tries++) {
         sdl_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
@@ -462,6 +732,9 @@ int audio_resume_device(void) {
         return -1;
     }
     SDL_PauseAudioDevice(sdl_dev, a_paused ? 1 : 0);
+    return 0;
+#elif AUDIO_USE_SWITCH
+    __atomic_store_n(&sw_suspended, 0, __ATOMIC_RELEASE);
     return 0;
 #else
     return 0;
@@ -484,10 +757,12 @@ double audio_position(void) {
     if (a_status != 2) return 0;
 #if AUDIO_USE_SDL
     uint32_t queued = sdl_dev ? SDL_GetQueuedAudioSize(sdl_dev) : 0;
+#elif AUDIO_USE_SWITCH
+    uint32_t queued = __atomic_load_n(&sw_queued_bytes, __ATOMIC_ACQUIRE);
 #else
     uint32_t queued = win_queued_bytes();
 #endif
-    uint64_t played_bytes = total_queued_bytes;
+    uint64_t played_bytes = __atomic_load_n(&total_queued_bytes, __ATOMIC_ACQUIRE);
     if (queued < played_bytes) played_bytes -= queued;
     else played_bytes = 0;
     double p = base_sec + (double)played_bytes / (4.0 * OUT_RATE);
@@ -502,6 +777,9 @@ int audio_finished(void) {
     if (a_status != 2) return 0;
 #if AUDIO_USE_SDL
     uint32_t queued = sdl_dev ? SDL_GetQueuedAudioSize(sdl_dev) : 0;
+#elif AUDIO_USE_SWITCH
+    uint32_t queued = __atomic_load_n(&sw_queued_bytes, __ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&sw_hold_reset, __ATOMIC_ACQUIRE)) return 0;
 #else
     uint32_t queued = win_queued_bytes();
 #endif
@@ -510,48 +788,41 @@ int audio_finished(void) {
 
 void audio_pump(void) {
     if (a_status != 2 || a_paused) return;
-#if AUDIO_USE_SDL
+#if AUDIO_USE_SWITCH
+    return;
+#elif AUDIO_USE_SDL
     if (!sdl_dev) return;
     uint32_t queued = SDL_GetQueuedAudioSize(sdl_dev);
     if (queued >= QUEUE_TARGET) return;
     int total_want = (int)((QUEUE_TARGET - queued) / 4);
-#ifdef __SWITCH__
-    while (total_want > 0) {
-        int want = total_want > 4096 ? 4096 : total_want;
-#else
     do {
         int want = total_want > 4096 ? 4096 : total_want;
-#endif
+        int16_t buf[4096 * 2];
+        plat_mutex_lock(&ringmtx);
+        uint64_t avail = ring_count();
+        if ((uint64_t)want > avail) want = (int)avail;
+        float vol = a_volume;
+        for (int i = 0; i < want; i++) {
+            uint64_t idx = __atomic_load_n(&ring_r, __ATOMIC_RELAXED) % (uint64_t)RING_FRAMES;
+            buf[i * 2 + 0] = (int16_t)(ring[(size_t)idx * 2 + 0] * vol);
+            buf[i * 2 + 1] = (int16_t)(ring[(size_t)idx * 2 + 1] * vol);
+            __atomic_store_n(&ring_r, __atomic_load_n(&ring_r, __ATOMIC_RELAXED) + 1, __ATOMIC_RELEASE);
+        }
+        plat_mutex_unlock(&ringmtx);
+        if (want <= 0) break;
 
-    int16_t buf[4096 * 2];
-    plat_mutex_lock(&ringmtx);
-    uint64_t avail = ring_count();
-    if ((uint64_t)want > avail) want = (int)avail;
-    float vol = a_volume;
-    for (int i = 0; i < want; i++) {
-        uint64_t idx = ring_r % (uint64_t)RING_FRAMES;
-        buf[i * 2 + 0] = (int16_t)(ring[(size_t)idx * 2 + 0] * vol);
-        buf[i * 2 + 1] = (int16_t)(ring[(size_t)idx * 2 + 1] * vol);
-        ring_r++;
-    }
-    plat_mutex_unlock(&ringmtx);
-    if (want <= 0) break;
+        SDL_QueueAudio(sdl_dev, buf, (Uint32)want * 4);
+        __atomic_fetch_add(&total_queued_bytes, (uint64_t)want * 4ULL, __ATOMIC_RELEASE);
 
-    SDL_QueueAudio(sdl_dev, buf, (Uint32)want * 4);
-    total_queued_bytes += (uint64_t)want * 4;
-    total_want -= want;
-
-    for (int i = 0; i < want; i++) {
-        uint64_t w = spec_w % (uint64_t)SPEC_N;
-        spec_hist[(size_t)w * 2 + 0] = buf[i * 2 + 0];
-        spec_hist[(size_t)w * 2 + 1] = buf[i * 2 + 1];
-        spec_w++;
-    }
-#ifdef __SWITCH__
-    }
-#else
+        uint64_t sw = __atomic_load_n(&spec_w, __ATOMIC_RELAXED);
+        for (int i = 0; i < want; i++) {
+            uint64_t w = sw % (uint64_t)SPEC_N;
+            spec_hist[(size_t)w * 2 + 0] = buf[i * 2 + 0];
+            spec_hist[(size_t)w * 2 + 1] = buf[i * 2 + 1];
+            sw++;
+        }
+        __atomic_store_n(&spec_w, sw, __ATOMIC_RELEASE);
     } while (0);
-#endif
 #else
     if (!hwo) return;
     for (int b = 0; b < WIN_BUFS; b++) {
@@ -568,10 +839,10 @@ void audio_pump(void) {
         float vol = a_volume;
         int16_t* dst = wbuf[b];
         for (int i = 0; i < want; i++) {
-            uint64_t idx = ring_r % (uint64_t)RING_FRAMES;
+            uint64_t idx = __atomic_load_n(&ring_r, __ATOMIC_RELAXED) % (uint64_t)RING_FRAMES;
             dst[i * 2 + 0] = (int16_t)(ring[(size_t)idx * 2 + 0] * vol);
             dst[i * 2 + 1] = (int16_t)(ring[(size_t)idx * 2 + 1] * vol);
-            ring_r++;
+            __atomic_store_n(&ring_r, __atomic_load_n(&ring_r, __ATOMIC_RELAXED) + 1, __ATOMIC_RELEASE);
         }
         plat_mutex_unlock(&ringmtx);
         if (want <= 0) { whdr[b].dwFlags = WHDR_DONE; break; }
@@ -581,14 +852,16 @@ void audio_pump(void) {
         whdr[b].dwBufferLength = (DWORD)(want * 4);
         waveOutPrepareHeader(hwo, &whdr[b], sizeof(WAVEHDR));
         waveOutWrite(hwo, &whdr[b], sizeof(WAVEHDR));
-        total_queued_bytes += (uint64_t)want * 4;
+        __atomic_fetch_add(&total_queued_bytes, (uint64_t)want * 4ULL, __ATOMIC_RELEASE);
 
+        uint64_t sw = __atomic_load_n(&spec_w, __ATOMIC_RELAXED);
         for (int i = 0; i < want; i++) {
-            uint64_t w = spec_w % (uint64_t)SPEC_N;
+            uint64_t w = sw % (uint64_t)SPEC_N;
             spec_hist[(size_t)w * 2 + 0] = dst[i * 2 + 0];
             spec_hist[(size_t)w * 2 + 1] = dst[i * 2 + 1];
-            spec_w++;
+            sw++;
         }
+        __atomic_store_n(&spec_w, sw, __ATOMIC_RELEASE);
     }
 #endif
 }
@@ -615,8 +888,9 @@ void audio_get_spectrum(float out[28]) {
         inited = 1;
     }
     float x[SPEC_N];
+    uint64_t sw = __atomic_load_n(&spec_w, __ATOMIC_ACQUIRE);
     for (int n = 0; n < SPEC_N; n++) {
-        uint64_t ridx = (spec_w + (uint64_t)(SPEC_N - 1 - n)) % (uint64_t)SPEC_N;
+        uint64_t ridx = (sw + (uint64_t)(SPEC_N - 1 - n)) % (uint64_t)SPEC_N;
         float l = (float)spec_hist[(size_t)ridx * 2 + 0];
         float r = (float)spec_hist[(size_t)ridx * 2 + 1];
         x[n] = (l + r) * hann[n];
@@ -641,6 +915,9 @@ void audio_get_diag(char* buf, size_t cap) {
 #if AUDIO_USE_SDL
     uint32_t queued = sdl_dev ? SDL_GetQueuedAudioSize(sdl_dev) : 0;
     const char* drv = "SDL2";
+#elif AUDIO_USE_SWITCH
+    uint32_t queued = __atomic_load_n(&sw_queued_bytes, __ATOMIC_ACQUIRE);
+    const char* drv = "libnx audout";
 #else
     uint32_t queued = win_queued_bytes();
     const char* drv = "WinMM";

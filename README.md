@@ -96,8 +96,8 @@
 
 | 下载文件 | 包含内容 | 适用场景 |
 | :--- | :--- | :--- |
-| **`Sirene-v1.2.10-Homebrew-Full.zip`**（**推荐**） | `Sirene.nro` 主程序 + `sys-sirene` 后台音频模块 + `SireneOverlay.ovl` 游戏内浮层 | **想要切回桌面或游玩游戏时后台持续听歌**，同时享有完整前台封面与歌词体验 |
-| **`Sirene-v1.2.10-Switch.nro`** | 仅 `Sirène` 主程序 `.nro` | 只需前台听歌与看双语歌词（不安装系统模块，按 `HOME` 切出后系统会暂停前台程序） |
+| **`Sirene-v1.3.0-Homebrew-Full.zip`**（**推荐**） | `Sirene.nro` 主程序 + `sys-sirene` 后台音频模块 + `SireneOverlay.ovl` 游戏内浮层 | **想要切回桌面或游玩游戏时后台持续听歌**，同时享有完整前台封面与歌词体验 |
+| **`Sirene-v1.3.0-Switch.nro`** | 仅 `Sirène` 主程序 `.nro` | 只需前台听歌与看双语歌词（不安装系统模块，按 `HOME` 切出后系统会暂停前台程序） |
 
 ---
 
@@ -105,20 +105,20 @@
 
 #### 方案 A：完整安装（推荐 · 支持后台听歌 + 游戏内切歌）
 
-1. 将下载的 **`Sirene-v1.2.10-Homebrew-Full.zip`** **直接解压并合并到 SD 卡根目录**（遇到同名目录选择“合并”即可，不会覆盖已有系统文件）。
+1. 将下载的 **`Sirene-v1.3.0-Homebrew-Full.zip`** **直接解压并合并到 SD 卡根目录**（遇到同名目录选择“合并”即可，不会覆盖已有系统文件）。
 2. 确认 SD 卡内文件位置如下：
    ```text
    sdmc:/
    ├── atmosphere/
    │   └── contents/
    │       └── 4200000000051234/
-   │           ├── exefs.nsp          # sys-sirene 超轻量后台音频模块（320 KiB 静态堆，总占用 < 0.7 MiB）
+   │           ├── exefs.nsp          # sys-sirene 超轻量后台音频模块（256 KiB 静态堆，总占用 < 0.7 MiB）
    │           ├── toolbox.json       # 支持在 Toolbox / Ultrahand 中一键开关
    │           └── flags/
    │               └── boot2.flag     # 开机自动启动标记（删掉即改为手动启停）
    └── switch/
        ├── Sirene/
-       │   └── Sirene.nro             # Sirène 主播放器（自动探测并无缝接力后台）
+       │   └── Sirene.nro             # Sirène 主播放器（原生 libnx audout 直出 + 无缝接力后台）
        └── .overlays/
            └── SireneOverlay.ovl      # Tesla / Ultrahand 游戏内快捷浮层
    ```
@@ -127,7 +127,7 @@
 
 #### 方案 B：仅装主程序 `.nro`（前台听歌 + 双语歌词）
 
-1. 将 `Sirene-v1.2.10-Switch.nro` 重命名为 `Sirene.nro`，放入：
+1. 将 `Sirene-v1.3.0-Switch.nro` 重命名为 `Sirene.nro`，放入：
    ```text
    sdmc:/switch/Sirene/Sirene.nro
    ```
@@ -236,7 +236,7 @@ sdmc:/music/
 <details>
 <summary><b>1. 为什么我按 HOME 回桌面或进游戏后音乐就停了？</b></summary>
 
-- 请确认你下载的是完整包 **`Sirene-v1.2.10-Homebrew-Full.zip`**（仅安装 `.nro` 无法后台播放），并已把 `atmosphere/` 和 `switch/` 解压合并到 SD 卡根目录。
+- 请确认你下载的是完整包 **`Sirene-v1.3.0-Homebrew-Full.zip`**（仅安装 `.nro` 无法后台播放），并已把 `atmosphere/` 和 `switch/` 解压合并到 SD 卡根目录。
 - 解压后**必须重启主机**让 `sys-sirene` 模块加载生效。
 - 打开 `Sirène.nro` 看顶栏是否显示 **`后台:开`**；如果显示 `后台听歌`（未连接），点开它或点 `自检` 查看状态，并确认 SD 卡存在 `atmosphere/contents/4200000000051234/exefs.nsp` 与 `flags/boot2.flag`。
 - 若你使用 Toolbox / Ultrahand 关闭过后台模块，请在其中重新启用 `sys-sirene`。
@@ -305,7 +305,7 @@ make -C overlay clean && make -C overlay -j$(nproc)
 <details>
 <summary>展开查看桌面端特性、截图与构建方式</summary>
 
-### 桌面端亮点（v1.2.10）
+### 桌面端亮点（v1.3.0）
 - **多平台原生物理像素渲染**：Windows（Win32 GDI DPI V2 + WinMM + Media Foundation + 任务栏悬停缩略图播控）、Linux（SDL2 HiDPI + FFmpeg）、macOS（Apple Silicon Retina `Sirène.app` + AudioToolbox）。
 - **扩展格式与动效**：支持 MP3 / FLAC / WAV / OGG / AIFF / M4A / AAC / MP4 / ALAC / OPUS / WMA / CAF，内置多层流体封面背景、阻尼弹簧逐句歌词、4 柱频谱均衡与沙盒 Lua 5.4 插件 SDK（见 [docs/PLUGIN_SDK.md](docs/PLUGIN_SDK.md)）。
 

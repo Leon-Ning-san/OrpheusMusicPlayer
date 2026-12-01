@@ -321,7 +321,7 @@ static Rect rc_btn_vol, rc_btn_ori, rc_btn_search, rc_btn_theme, rc_btn_diag, rc
 static Rect rc_vol_box, rc_vol_minus, rc_vol_plus, rc_vol_mute, rc_vol_close;
 static int  vol_sx0, vol_sx1, vol_sy;
 static Rect rc_exit_box, rc_exit_ok, rc_exit_cancel, rc_exit_bg;
-static Rect rc_btn_bg, rc_bg_box, rc_bg_now, rc_bg_toggle, rc_bg_retry, rc_bg_close;
+static Rect rc_btn_bg, rc_bg_box, rc_bg_now, rc_bg_toggle, rc_bg_stop, rc_bg_retry, rc_bg_close;
 static int  g_bg_available = 0;
 static Rect rc_diag_close, rc_diag_box;
 static Rect rc_sr_box, rc_sr_ok, rc_sr_clear, rc_sr_cancel;
@@ -1613,7 +1613,7 @@ static int bg_handoff_session(int allow_paused) {
     if (!allow_paused && was_paused) return 0;
 
     double pos = audio_position();
-    /* 先释放前台 SDL2 audout 会话，避免与 sys-sirene 竞争音频输出 */
+    /* 先释放前台 audout 会话，避免与 sys-sirene 竞争音频输出 */
     audio_suspend();
 
     sirene_ipc_queue_clear();
@@ -1733,6 +1733,15 @@ static void on_switch_applet_hook(AppletHookType hook, void* param) {
 }
 #endif
 
+static void bg_stop_remote(void) {
+#ifdef __SWITCH__
+    if (bg_refresh_connection()) {
+        sirene_ipc_stop();
+    }
+#endif
+    g_bg_handed_off = 0;
+}
+
 static void handle_touch_bg_panel(TouchInfo* t) {
     if (!t->down) return;
     int x = t->x, y = t->y;
@@ -1743,6 +1752,11 @@ static void handle_touch_bg_panel(TouchInfo* t) {
     }
     if (g_bg_available && playing_idx >= 0 && in_rc(x, y, rc_bg_now)) {
         bg_handoff_and_exit();
+        return;
+    }
+    if (g_bg_available && in_rc(x, y, rc_bg_stop)) {
+        bg_stop_remote();
+        show_toast("已停止 sys-sirene 后台播放");
         return;
     }
     if (in_rc(x, y, rc_bg_toggle)) {
@@ -3488,7 +3502,7 @@ static void draw_bg_panel(void) {
     int cx = (SCR_W - cw) / 2;
     int cy = (SCR_H - ch) / 2;
     rc_bg_box = (Rect){ cx, cy, cw, ch };
-    rc_bg_now = rc_bg_toggle = rc_bg_retry = (Rect){ 0, 0, 0, 0 };
+    rc_bg_now = rc_bg_toggle = rc_bg_stop = rc_bg_retry = (Rect){ 0, 0, 0, 0 };
     fill_round_rect_shadow(screen, cx, cy, cw, ch, 26, 58);
     fill_round_rect_aa(screen, cx, cy, cw, ch, 26, C_SURFACE);
     stroke_round_rect_aa(screen, cx, cy, cw, ch, 26, 1, C_WHEEL_RING, 160);
@@ -3520,20 +3534,24 @@ static void draw_bg_panel(void) {
         }
 
         int by2 = by1 + bh + 14;
-        int bw = cw - 56;
+        int bw = (cw - 72) / 2;
         fill_round_rect_aa(screen, cx + 28, by2, bw, bh, 22, bg_auto_handoff ? C_TONAL_BG : C_SURF_SUB);
-        draw_text_centered(screen, font, 14.5f, cx + 28, cx + 28 + bw, by2 + 13,
+        draw_text_centered(screen, font, 14.0f, cx + 28, cx + 28 + bw, by2 + 13,
                            bg_auto_handoff ? C_TONAL_TXT : C_TXT2,
-                           bg_auto_handoff ? "HOME / + 自动后台接力：已开启 [Y 切换]"
-                                           : "HOME / + 自动后台接力：已关闭 [Y 切换]");
+                           bg_auto_handoff ? "自动后台接力：开 [Y]" : "自动后台接力：关 [Y]");
         rc_bg_toggle = (Rect){ cx + 28, by2, bw, bh };
+
+        int rx2 = cx + 28 + bw + 16;
+        fill_round_rect_aa(screen, rx2, by2, bw, bh, 22, C_SURF_SUB);
+        draw_text_centered(screen, font, 14.0f, rx2, rx2 + bw, by2 + 13, C_HEART, "停止后台播放 [X]");
+        rc_bg_stop = (Rect){ rx2, by2, bw, bh };
     } else {
         draw_text_max(screen, font, 15.0f, cx + 28, cy + 72, C_HEART,
                       "状态：未检测到 sys-sirene 后台音频插件（仅 .nro 切出后会被系统挂起）", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 106, C_TXT,
                       "启用后台听歌步骤（仅需一次）：", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 134, C_TXT2,
-                      "1. 从 GitHub Release 下载 Sirene-v1.2.10-Homebrew-Full.zip", cw - 56);
+                      "1. 从 GitHub Release 下载 Sirene-v1.3.0-Homebrew-Full.zip", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 160, C_TXT2,
                       "2. 将压缩包内 atmosphere/ 和 switch/ 合并解压到 SD 卡根目录", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 186, C_TXT2,
@@ -3566,7 +3584,7 @@ static void draw_diag(void) {
     fill_round_rect_aa(screen, cx, cy, cw, ch, 28, C_SURFACE);
     stroke_round_rect_aa(screen, cx, cy, cw, ch, 28, 1, C_WHEEL_RING, 160);
 
-    draw_text(screen, font, 22, cx + 32, cy + 28, C_TONAL_TXT, "Sirène v1.2.10 系统与歌词诊断");
+    draw_text(screen, font, 22, cx + 32, cy + 28, C_TONAL_TXT, "Sirène v1.3.0 系统与歌词诊断");
     rc_diag_close = draw_m3_pill_fixed(cx + cw - 104, cy + 22, 76, 36, 14.0f, "关闭", 1, 0);
 
     char buf[1024];
@@ -3873,6 +3891,9 @@ int main(int argc, char** argv) {
                 bg_auto_handoff = !bg_auto_handoff;
                 save_settings();
                 show_toast(bg_auto_handoff ? "自动后台接力：已开启" : "自动后台接力：已关闭");
+            } else if (g_bg_available && (down & BTN_X)) {
+                bg_stop_remote();
+                show_toast("已停止 sys-sirene 后台播放");
             } else if (down & BTN_A) {
                 if (g_bg_available && playing_idx >= 0) bg_handoff_and_exit();
                 else if (!g_bg_available) {
@@ -3977,6 +3998,15 @@ int main(int argc, char** argv) {
                 fade_time = 0.0f; fade_mode = 0;
             }
         }
+#ifdef __SWITCH__
+        {
+            static int s_bg_probed = 0;
+            if (!s_bg_probed) {
+                s_bg_probed = 1;
+                bg_refresh_connection();
+            }
+        }
+#endif
         audio_pump();
         uint32_t* fb = be_begin(&stride);
         if (be_is_desktop()) draw_desktop_ui();

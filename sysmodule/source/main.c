@@ -18,7 +18,7 @@
 #define OUT_RATE        48000
 #define AUDOUT_FRAMES   4096
 #define AUDOUT_BYTES    (AUDOUT_FRAMES * 2 * (int)sizeof(int16_t)) /* 16384 = 4 * 0x1000 */
-#define AUDOUT_NUM_BUFS 3
+#define AUDOUT_NUM_BUFS 4
 #define DEC_CHUNK       1024
 #define MAX_SESSIONS    8
 #define QUEUE_POOL_SIZE 32768 /* 32 KiB 紧凑路径池 */
@@ -26,8 +26,14 @@
 u32 __nx_applet_type = AppletType_None;
 u32 __nx_fs_num_sessions = 1;
 
-static int g_sm_ok = 0;
-static int g_fs_ok = 0;
+static int g_sm_ok   = 0;
+static int g_fs_ok   = 0;
+static int g_pm_ok   = 0;
+static int g_gpio_ok = 0;
+static PscPmModule     g_pm_mod;
+static GpioPadSession  g_hp_pad;
+static GpioValue       g_prev_hp = GpioValue_High;
+static u64             g_last_gpio_tick = 0;
 
 void __libnx_initheap(void) {
     static char inner_heap[INNER_HEAP_SIZE];
@@ -57,10 +63,39 @@ void __appInit(void) {
             g_fs_ok = 1;
         }
     }
+
+    if (R_SUCCEEDED(pscmInitialize())) {
+        const u32 deps[1] = { PscPmModuleId_Audio };
+        if (R_SUCCEEDED(pscmGetPmModule(&g_pm_mod, (PscPmModuleId)690, deps, 1, true))) {
+            g_pm_ok = 1;
+        } else {
+            pscmExit();
+        }
+    }
+
+    if (R_SUCCEEDED(gpioInitialize())) {
+        if (R_SUCCEEDED(gpioOpenSession(&g_hp_pad, (GpioPadName)0x15))) {
+            g_gpio_ok = 1;
+            gpioPadGetValue(&g_hp_pad, &g_prev_hp);
+        } else {
+            gpioExit();
+        }
+    }
 }
 
 void __appExit(void) {
     audoutExit();
+    if (g_gpio_ok) {
+        gpioPadClose(&g_hp_pad);
+        gpioExit();
+        g_gpio_ok = 0;
+    }
+    if (g_pm_ok) {
+        pscPmModuleFinalize(&g_pm_mod);
+        pscPmModuleClose(&g_pm_mod);
+        pscmExit();
+        g_pm_ok = 0;
+    }
     if (g_fs_ok) {
         fsdevUnmountAll();
         g_fs_ok = 0;
@@ -112,11 +147,11 @@ static double   g_act_sec     = 0.0;
 static volatile int g_paused  = 0;
 static uint32_t g_rng         = 0x2468ACE1u;
 
-/* audout 页对齐三缓冲（静态分配，零堆碎片，~256ms 抗 SD 卡抖动） */
+/* audout 页对齐四缓冲（静态分配，零堆碎片，~341ms 抗 SD 卡与切游戏抖动） */
 static alignas(0x1000) int16_t g_pcm_buf[AUDOUT_NUM_BUFS][AUDOUT_FRAMES * 2];
 static AudioOutBuffer g_aud_buf[AUDOUT_NUM_BUFS];
 static int g_aud_inited  = 0;
-static int g_aud_started = 0;
+static volatile int g_aud_started = 0;
 
 static uint32_t bg_rand(void) {
     g_rng ^= g_rng << 13;
@@ -292,23 +327,29 @@ static int ensure_audout_started(void) {
             g_aud_buf[i].data_offset = 0;
         }
     }
-    if (!g_aud_started) {
+    if (!__atomic_load_n(&g_aud_started, __ATOMIC_ACQUIRE)) {
         Result rc = audoutStartAudioOut();
         if (R_FAILED(rc)) {
             audoutExit();
             g_aud_inited = 0;
             return -1;
         }
-        g_aud_started = 1;
+        __atomic_store_n(&g_aud_started, 1, __ATOMIC_RELEASE);
+        if (hosversionAtLeast(5, 0, 0)) {
+            fsSetPriority(FsPriority_Realtime);
+        }
     }
     return 0;
 }
 
 static void stop_audout_if_running(void) {
     if (g_aud_inited) {
-        if (g_aud_started) {
+        if (__atomic_load_n(&g_aud_started, __ATOMIC_ACQUIRE)) {
             audoutStopAudioOut();
-            g_aud_started = 0;
+            __atomic_store_n(&g_aud_started, 0, __ATOMIC_RELEASE);
+            if (hosversionAtLeast(5, 0, 0)) {
+                fsSetPriority(FsPriority_Normal);
+            }
         }
         audoutExit();
         g_aud_inited = 0;
@@ -453,7 +494,7 @@ static void audio_thread_fn(void* arg) {
 
         /* 2. 空闲或暂停时不占用 audout 与 CPU */
         if (!active || paused_now) {
-            if (active && paused_now && g_aud_started) {
+            if (active && paused_now && __atomic_load_n(&g_aud_started, __ATOMIC_ACQUIRE)) {
                 stop_audout_if_running();
                 queued_cnt = 0;
             }
@@ -461,7 +502,7 @@ static void audio_thread_fn(void* arg) {
             continue;
         }
 
-        if (!g_aud_started) {
+        if (!__atomic_load_n(&g_aud_started, __ATOMIC_ACQUIRE)) {
             if (ensure_audout_started() != 0) {
                 svcSleepThread(50000000ULL);
                 continue;
@@ -854,6 +895,48 @@ static void remove_session(Handle* handles, s32* count, s32 idx) {
     (*count)--;
 }
 
+static void poll_pm_and_gpio(void) {
+    if (g_pm_ok && R_SUCCEEDED(eventWait(&g_pm_mod.event, 0))) {
+        PscPmState pm_state = PscPmState_Awake;
+        u32 pm_flags = 0;
+        if (R_SUCCEEDED(pscPmModuleGetRequest(&g_pm_mod, &pm_state, &pm_flags))) {
+            if (pm_state == PscPmState_ReadySleep ||
+                pm_state == PscPmState_ReadySleepCritical ||
+                pm_state == PscPmState_ReadyShutdown) {
+                mutexLock(&g_state_mtx);
+                if (g_state == SIR_STATE_PLAYING && !g_paused) {
+                    g_paused = 1;
+                    g_state = SIR_STATE_PAUSED;
+                }
+                mutexUnlock(&g_state_mtx);
+                for (int w = 0; w < 10 && __atomic_load_n(&g_aud_started, __ATOMIC_ACQUIRE); w++) {
+                    svcSleepThread(10000000ULL);
+                }
+            }
+            pscPmModuleAcknowledge(&g_pm_mod, pm_state);
+        }
+    }
+
+    if (g_gpio_ok) {
+        u64 now_tick = armGetSystemTick();
+        if (now_tick - g_last_gpio_tick >= armNsToTicks(150000000ULL)) {
+            g_last_gpio_tick = now_tick;
+            GpioValue cur_hp = g_prev_hp;
+            if (R_SUCCEEDED(gpioPadGetValue(&g_hp_pad, &cur_hp))) {
+                if (g_prev_hp == GpioValue_Low && cur_hp == GpioValue_High) {
+                    mutexLock(&g_state_mtx);
+                    if (g_state == SIR_STATE_PLAYING && !g_paused) {
+                        g_paused = 1;
+                        g_state = SIR_STATE_PAUSED;
+                    }
+                    mutexUnlock(&g_state_mtx);
+                }
+                g_prev_hp = cur_hp;
+            }
+        }
+    }
+}
+
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -862,6 +945,7 @@ int main(int argc, char* argv[]) {
 
     mutexInit(&g_state_mtx);
     g_rng = (uint32_t)(armGetSystemTick() ^ 0x51A3BEEFu);
+    g_last_gpio_tick = armGetSystemTick();
 
     Handle port = INVALID_HANDLE;
     Result rc = smRegisterService(&port, smEncodeName(SIRENE_IPC_SERVICE_NAME), false, MAX_SESSIONS);
@@ -881,33 +965,19 @@ int main(int argc, char* argv[]) {
     Handle handles[1 + MAX_SESSIONS];
     s32 handle_count = 1;
     handles[0] = port;
-    Handle reply_target = INVALID_HANDLE;
 
     while (g_running) {
         s32 idx = -1;
-        rc = svcReplyAndReceive(&idx, handles, handle_count, reply_target, UINT64_MAX);
+        rc = svcWaitSynchronization(&idx, handles, handle_count, 50000000ULL);
+        poll_pm_and_gpio();
+
         if (R_FAILED(rc)) {
-            if (reply_target != INVALID_HANDLE) {
-                for (s32 i = 1; i < handle_count; i++) {
-                    if (handles[i] == reply_target) {
-                        remove_session(handles, &handle_count, i);
-                        break;
-                    }
-                }
-                reply_target = INVALID_HANDLE;
-                continue;
-            }
-            if (idx > 0 && idx < handle_count) {
+            if (rc != 0xEA01 && idx > 0 && idx < handle_count) {
                 remove_session(handles, &handle_count, idx);
-                reply_target = INVALID_HANDLE;
-                continue;
             }
-            reply_target = INVALID_HANDLE;
-            svcSleepThread(10000000ULL);
             continue;
         }
 
-        reply_target = INVALID_HANDLE;
         if (idx == 0) {
             Handle sess = INVALID_HANDLE;
             if (R_SUCCEEDED(svcAcceptSession(&sess, port))) {
@@ -918,10 +988,21 @@ int main(int argc, char* argv[]) {
                 }
             }
         } else if (idx > 0 && idx < handle_count) {
+            s32 dummy = 0;
+            Result r_recv = svcReplyAndReceive(&dummy, &handles[idx], 1, 0, 50000000ULL);
+            if (R_FAILED(r_recv)) {
+                if (r_recv != 0xEA01) {
+                    remove_session(handles, &handle_count, idx);
+                }
+                continue;
+            }
             if (handle_ipc_message()) {
                 remove_session(handles, &handle_count, idx);
-            } else {
-                reply_target = handles[idx];
+                continue;
+            }
+            Result r_rep = svcReplyAndReceive(&dummy, &handles[idx], 0, handles[idx], 0);
+            if (R_FAILED(r_rep) && r_rep != 0xEA01) {
+                remove_session(handles, &handle_count, idx);
             }
         }
     }

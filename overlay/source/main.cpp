@@ -82,12 +82,18 @@ public:
     }
 
     virtual tsl::elm::Element* createUI() override {
-        auto* frame = new tsl::elm::OverlayFrame("Sirène", "v1.2.10 · Background");
+        auto* frame = new tsl::elm::OverlayFrame("Sirène", "v1.3.0 · Background");
         auto* list  = new tsl::elm::List();
 
         m_connected = (sirene_ipc_connect() == 0);
         if (m_connected) {
             m_connected = (sirene_ipc_get_status(&m_status) == 0);
+        }
+        if (m_connected && m_status.queue_count == 0) {
+            uint32_t scanned = 0;
+            if (sirene_ipc_scan_library(&scanned) == 0 && scanned > 0) {
+                sirene_ipc_get_status(&m_status);
+            }
         }
 
         if (!m_connected) {

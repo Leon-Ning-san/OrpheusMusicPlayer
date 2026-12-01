@@ -1,4 +1,4 @@
-name: Multi-Platform Release Build (v1.2.10)
+name: Multi-Platform Release Build (v1.3.0)
 
 on:
   push:
@@ -41,12 +41,12 @@ jobs:
           g++ -std=c++17 -O3 -fno-math-errno -Wall -Wextra -Isrc -Ideps -Idesktop_deps/lua -Idesktop_deps/qr -c desktop_src/desktop_win.cpp -o desktop_src/desktop_win.o
           g++ src/audio.o src/decode.o src/draw.o src/draw_text.o src/lrc.o src/meta.o src/util.o \
             desktop_src/desktop_lua.o desktop_src/desktop_main.o desktop_src/desktop_plugin.o desktop_src/desktop_win.o desktop_src/desktop_blobs.o desktop_src/sirene_res.o \
-            -o Sirene-v1.2.10-Windows-x64.exe \
+            -o Sirene-v1.3.0-Windows-x64.exe \
             -static -static-libgcc -static-libstdc++ -mwindows -lgdi32 -luser32 -lshell32 -lole32 -lcomdlg32 -lwinmm -luuid -lm
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: Sirene-v1.2.10-Windows-x64.exe
+          path: Sirene-v1.3.0-Windows-x64.exe
 
   build-linux:
     runs-on: ubuntu-latest
@@ -68,11 +68,11 @@ jobs:
           wait "$SPID" || true
           mkdir -p dist-linux
           cp Sirene icon.jpg README.md dist-linux/
-          tar -czvf Sirene-v1.2.10-Linux-x86_64.tar.gz -C dist-linux .
+          tar -czvf Sirene-v1.3.0-Linux-x86_64.tar.gz -C dist-linux .
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
-          path: Sirene-v1.2.10-Linux-x86_64.tar.gz
+          path: Sirene-v1.3.0-Linux-x86_64.tar.gz
 
   build-macos:
     runs-on: macos-latest
@@ -100,11 +100,11 @@ jobs:
           kill -0 "$SPID"
           kill -TERM "$SPID"
           wait "$SPID" || true
-          zip -ry Sirene-v1.2.10-macOS-arm64.zip Sirène.app
+          zip -ry Sirene-v1.3.0-macOS-arm64.zip Sirène.app
       - uses: actions/upload-artifact@v4
         with:
           name: macos-arm64
-          path: Sirene-v1.2.10-macOS-arm64.zip
+          path: Sirene-v1.3.0-macOS-arm64.zip
 
   build-switch:
     runs-on: ubuntu-latest
@@ -125,7 +125,7 @@ jobs:
 
           # 1. Main .nro player
           make clean && make -j$(nproc)
-          mv PureMusic.nro Sirene-v1.2.10-Switch.nro
+          mv PureMusic.nro Sirene-v1.3.0-Switch.nro
 
           # 2. Background audio sysmodule (sys-sirene -> exefs.nsp)
           make -C sysmodule clean && make -C sysmodule -j$(nproc)
@@ -142,21 +142,21 @@ jobs:
           cp sysmodule/sys-sirene.nsp dist-homebrew/atmosphere/contents/4200000000051234/exefs.nsp
           cp sysmodule/toolbox.json dist-homebrew/atmosphere/contents/4200000000051234/toolbox.json
           touch dist-homebrew/atmosphere/contents/4200000000051234/flags/boot2.flag
-          cp Sirene-v1.2.10-Switch.nro dist-homebrew/switch/Sirene/Sirene.nro
+          cp Sirene-v1.3.0-Switch.nro dist-homebrew/switch/Sirene/Sirene.nro
           cp overlay/SireneOverlay.ovl dist-homebrew/switch/.overlays/SireneOverlay.ovl
           cp README.md DISCLAIMER.md dist-homebrew/switch/Sirene/
           if command -v zip >/dev/null 2>&1; then
-            (cd dist-homebrew && zip -r ../Sirene-v1.2.10-Homebrew-Full.zip .)
+            (cd dist-homebrew && zip -r ../Sirene-v1.3.0-Homebrew-Full.zip .)
           else
-            python3 -c "import os, zipfile; z=zipfile.ZipFile('Sirene-v1.2.10-Homebrew-Full.zip','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f),'dist-homebrew')) for r,_,fs in os.walk('dist-homebrew') for f in fs]; z.close()"
+            python3 -c "import os, zipfile; z=zipfile.ZipFile('Sirene-v1.3.0-Homebrew-Full.zip','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f),'dist-homebrew')) for r,_,fs in os.walk('dist-homebrew') for f in fs]; z.close()"
           fi
-          ls -lh Sirene-v1.2.10-Switch.nro sysmodule/sys-sirene.nsp overlay/SireneOverlay.ovl Sirene-v1.2.10-Homebrew-Full.zip
+          ls -lh Sirene-v1.3.0-Switch.nro sysmodule/sys-sirene.nsp overlay/SireneOverlay.ovl Sirene-v1.3.0-Homebrew-Full.zip
       - uses: actions/upload-artifact@v4
         with:
           name: switch-nro
           path: |
-            Sirene-v1.2.10-Switch.nro
-            Sirene-v1.2.10-Homebrew-Full.zip
+            Sirene-v1.3.0-Switch.nro
+            Sirene-v1.3.0-Homebrew-Full.zip
 
   publish-to-release:
     needs: [ build-windows, build-linux, build-macos, build-switch ]
@@ -165,37 +165,40 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Upload all platform packages to Release v1.2.10
+      - name: Upload all platform packages to Release v1.3.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'EOF'
-          Sirène v1.2.10 开源掌机音乐播放器（Homebrew `.nro` + `sys-sirene` 后台播放插件 + Tesla 游戏内浮层 `.ovl` + 桌面伴生版）。
+          Sirène v1.3.0 开源掌机音乐播放器（Homebrew `.nro` + `sys-sirene` 后台播放插件 + Tesla 游戏内浮层 `.ovl` + 桌面伴生版）。
 
-          ### v1.2.10 核心更新
-          - **修复 Switch `.nro` 歌词显示**：
-            - 基于 Horizon OS 原生 `socket` + `ssl` 服务实现掌机端异步联网匹配歌词（LRCLIB）并自动缓存至 `sdmc:/Sirene/lyrics_cache`；
-            - 修复 ID3v2 UTF-16 内嵌歌词截断与非标描述符偏移，增强“歌手 - 歌名”拆分、多目录 `.lrc`/`.txt` 检索与双语双行高亮显示。
-          - **完善后台听歌体验（`Sirene-v1.2.10-Homebrew-Full.zip`）**：
-            - **`Sirène.nro` 无缝前后台自动接力**：接入 `appletHook`，按 HOME 切游戏、按 `+` 退出或点顶栏「后台听歌」自动释放 `audout` 并移交当前歌单与进度至 `sys-sirene`，返回主程序自动接管同步歌词；
-            - **`sys-sirene` 后台音频模块极限瘦身与加固**（TID `4200000000051234`）：总内存由 2.87 MiB 压降至 **< 0.7 MiB**（320 KiB 静态堆 + 48 KiB 紧凑队列池 + 静态页对齐音频栈），升级 64 位 39-bit NPDM 并移除开机硬中止，彻底修复 HOS 19/20/21+ 系统内存池不足导致的开机黑屏；空闲/暂停时完全释放 `audout` 会话并支持休眠唤醒自动重建音频流；
-            - **`SireneOverlay.ovl` Tesla 游戏内浮层**：支持随时播放/暂停、快进/快退 10 秒、切歌、调音量、切换循环模式与浏览曲库。
-          - **桌面端伴生构建**：同步保留 Windows / Linux / macOS 三端 C++17 原生构建产物。
+          ### v1.3.0 核心重构与修复
+          - **彻底重做 Switch 音频引擎（告别音质损坏与退出卡死）**：
+            - 掌机 `.nro` 音频输出由 SDL2 全面切换为 **原生 `libnx` `audout` 独立高优先级音频线程**（`4 × 4096` 页对齐环形直出缓冲，零混音损耗，完全脱离 UI 软渲染阻塞）；
+            - 修复重采样缓冲区边界尾部采样丢失问题，按 `+` 退出 / `audio_suspend` 时毫秒级 cleanly 释放 `audout` 会话，解决退出卡死与与游戏的音频通道冲突。
+          - **重构 `sys-sirene` 后台音频模块（借鉴并改进 TriPlayer 架构设计）**：
+            - **现代两段式 CMIF IPC 服务端**：采用 `svcWaitSynchronization` + `svcAcceptSession` / 分段 `svcReplyAndReceive` 事件循环（配合客户端 `HOS 12+` `sm:tipc` 服务预检），彻底解决启动检测与切出接力卡顿；
+            - **SD 卡实时读盘优先级与四缓冲抗抖动**：后台播放期间动态请求 `FsPriority_Realtime` 并升级 `4 × 4096` 页对齐缓冲（暂停/空闲即降回正常优先级并完全释放 `audout`，避免占用游戏音频资源）；
+            - **休眠保护与耳机拔出自动暂停**：集成 `pscm` 休眠状态监听（入睡前停止并释放 `audout` 后安全应答）与 3.5mm 耳机拔出检测自动暂停（失败自动降级，不影响兼容机型）。
+          - **主程序 `.nro` & Tesla 浮层体验完善**：
+            - **`SireneOverlay.ovl`**：首次打开且后台队列为空时自动扫描 `sdmc:/music`，游戏内无需先开主程序也能直接点播；
+            - **主程序「后台听歌」面板**：新增 `[X] 停止后台播放` 控制按钮与非阻塞启动探测。
+          - **桌面端伴生构建**：同步提供 Windows / Linux / macOS 三端 C++17 原生构建产物。
 
           > **独立开源与合规声明**：本项目基于 `devkitA64` / `libnx` / `dr_libs` / `stb` 等公开开源工具链从零编写，不含任何官方闭源 SDK、密钥或系统绕过机制，与任何硬件/游戏机制造商无官方关联，不提供任何受版权保护音频资源。下载与运行风险均由使用者自行承担（详见 `DISCLAIMER.md`）。
           EOF
           )
           NOTES="$(printf '%s' "$NOTES" | sed 's/^          //')"
-          if ! gh release view v1.2.10 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create v1.2.10 --repo "${{ github.repository }}" --title "Sirène v1.2.10 (Homebrew .nro + Background Audio Plugin)" --notes "$NOTES"
+          if ! gh release view v1.3.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create v1.3.0 --repo "${{ github.repository }}" --title "Sirène v1.3.0 (Native audout + Enhanced sys-sirene)" --notes "$NOTES"
           else
-            gh release edit v1.2.10 --repo "${{ github.repository }}" --notes "$NOTES"
+            gh release edit v1.3.0 --repo "${{ github.repository }}" --notes "$NOTES"
           fi
-          gh release upload v1.2.10 \
-            artifacts/windows-x64/Sirene-v1.2.10-Windows-x64.exe \
-            artifacts/linux-x86_64/Sirene-v1.2.10-Linux-x86_64.tar.gz \
-            artifacts/macos-arm64/Sirene-v1.2.10-macOS-arm64.zip \
-            artifacts/switch-nro/Sirene-v1.2.10-Switch.nro \
-            artifacts/switch-nro/Sirene-v1.2.10-Homebrew-Full.zip \
+          gh release upload v1.3.0 \
+            artifacts/windows-x64/Sirene-v1.3.0-Windows-x64.exe \
+            artifacts/linux-x86_64/Sirene-v1.3.0-Linux-x86_64.tar.gz \
+            artifacts/macos-arm64/Sirene-v1.3.0-macOS-arm64.zip \
+            artifacts/switch-nro/Sirene-v1.3.0-Switch.nro \
+            artifacts/switch-nro/Sirene-v1.3.0-Homebrew-Full.zip \
             --repo "${{ github.repository }}" \
             --clobber

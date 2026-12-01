@@ -10,6 +10,15 @@ static int g_sir_connected = 0;
 int sirene_ipc_connect(void) {
     if (g_sir_connected && serviceIsActive(&g_sir_srv)) return 0;
     memset(&g_sir_srv, 0, sizeof(g_sir_srv));
+    if (hosversionAtLeast(12, 0, 0)) {
+        SmServiceName name = smEncodeName(SIRENE_IPC_SERVICE_NAME);
+        bool exists = false;
+        Result chk = tipcDispatchInOut(smGetServiceSessionTipc(), 65100, name, exists);
+        if (R_FAILED(chk) || !exists) {
+            g_sir_connected = 0;
+            return -1;
+        }
+    }
     Result rc = smGetService(&g_sir_srv, SIRENE_IPC_SERVICE_NAME);
     if (R_FAILED(rc)) {
         g_sir_connected = 0;
