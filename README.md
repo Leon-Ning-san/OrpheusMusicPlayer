@@ -8,18 +8,18 @@
   </p>
 
   <p>
-    <strong>Clean-Room Open-Source Handheld Click Wheel Music Player & Background Audio Suite (<code>v1.3.0</code>)</strong>
+    <strong>Clean-Room Open-Source Handheld Click Wheel Music Player with Fixed TriPlayer Background Audio (<code>v1.3.0</code>)</strong>
   </p>
 
   <p>
-    <em>Tactile Click Wheel × Material You Themes × Six-Axis Auto Rotation × Straight Progress Bar × Native HTTPS Bilingual Lyrics × Background Playback &amp; In-Game Overlay</em>
+    <em>Tactile Click Wheel × Material You Themes × Six-Axis Auto Rotation × Straight Progress Bar × Native HTTPS Bilingual Lyrics × Fixed TriPlayer Background Playback</em>
   </p>
 
   <p>
     <a href="https://github.com/Leon-Ning-san/SirenMusicPlayer/releases/latest">
       <img src="https://img.shields.io/github/v/release/Leon-Ning-san/SirenMusicPlayer?style=flat-square&color=2E67F6&label=Release" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/Target-Switch_Homebrew_.nro_+_sysmodule_+_ovl-0F5E4C?style=flat-square" alt="Switch Homebrew" />
+    <img src="https://img.shields.io/badge/Target-Switch_Homebrew_.nro_+_Fixed_TriPlayer-0F5E4C?style=flat-square" alt="Switch Homebrew" />
     <img src="https://img.shields.io/badge/Toolchain-devkitA64_%7C_libnx_%7C_C_%2F_C%2B%2B20-1C4EC9?style=flat-square" alt="Toolchain" />
     <img src="https://img.shields.io/badge/SDK-100%25_Clean--Room_Open--Source-2B453E?style=flat-square" alt="Clean Room" />
     <a href="LICENSE">
@@ -30,11 +30,11 @@
   <p>
     <a href="#previews">Previews</a> ·
     <a href="#key-features">Key Features</a> ·
+    <a href="#triplayer-bug-fixes-included">TriPlayer Fixes</a> ·
     <a href="#installation">Installation</a> ·
     <a href="#lyrics-and-online-matching">Lyrics</a> ·
     <a href="#background-playback-and-overlay">Background &amp; Overlay</a> ·
     <a href="#controls">Controls</a> ·
-    <a href="#faq">FAQ</a> ·
     <a href="docs/USAGE_GUIDE.md">Full Manual</a>
   </p>
 </div>
@@ -42,9 +42,9 @@
 ---
 
 > [!NOTE]
-> **Independent Clean-Room Notice** ([DISCLAIMER.md](DISCLAIMER.md))
-> - **Orpheus** is an independent open-source study project written from scratch using `devkitA64`, `libnx`, `dr_libs`, `stb`, and `libtesla`. It contains **no proprietary vendor SDKs, keys, firmware modifications, or circumvention mechanisms**.
-> - This project has **no affiliation, endorsement, or association** with any hardware or console vendor, and bundles **no copyrighted media files**.
+> **Independent Clean-Room Notice** ([DISCLAIMER.md](DISCLAIMER.md) · [triplayer/LICENSE](triplayer/LICENSE))
+> - **Orpheus** is an independent open-source project written with `devkitA64`, `libnx`, `dr_libs`, `stb`, `SQLite`, and `libtesla`, integrating a bugfixed fork of MIT-licensed **TriPlayer** (`sys-triplayer` + `ovl-TriPlayer.ovl`) for background audio playback.
+> - Contains **no proprietary vendor SDKs, firmware modifications, keys, or copyrighted media files**.
 
 ---
 
@@ -71,90 +71,82 @@
 ## Key Features
 
 - **Classic Click Wheel × Material You Design**
-  - Smooth circular touch wheel for gliding through tracks or adjusting volume, paired with full physical gamepad navigation.
-  - Clean **straight linear progress bar** across the mini player, list bar, and immersive player view with fade transitions.
-- **Direct `libnx` `audout` Dedicated Output Thread (`v1.3.0`)**
-  - Replaced foreground SDL2 audio output with a dedicated high-priority (`0x2B`) `libnx` `audout` output thread using `4 × 4096` page-aligned ring buffers decoupled from CPU UI rendering.
-  - Eliminates crackling/underruns during cover decoding, releases `audout` cleanly on pause/suspend/exit (`+`), and ensures instant exit without hanging.
-- **Six-Axis Auto Rotation + Three Themes**
-  - Automatic `720×1280` portrait / `1280×720` landscape switching via six-axis sensor (or manual toggle with `Y`).
-  - Instant switching between **Frost Silver**, **Titanium Dark**, and **Dynamic Sage** (`ZR` or touch button).
-- **Zero-Shader Pure C Software Rasterizer**
-  - Renders directly into the linear `RGBA8888` framebuffer with antialiased rounded geometry, cached album thumbnails, and embedded CJK/Latin typography.
-- **Lossless Local Playback &amp; Multi-Source Bilingual Lyrics**
-  - Supports **FLAC (up to 24-bit), WAV, AIFF / AIFC, MP3, and OGG (Vorbis)** via open-source decoders (`dr_mp3`, `dr_flac`, `dr_wav`, `stb_vorbis`, pure-C AIFF).
-  - Loads sidecar `.lrc` / timestamped `.txt`, embedded ID3v2 / FLAC / OGG / WAV / M4A / APEv2 tags, offline SD cache (`sdmc:/Orpheus/lyrics_cache/`), and native asynchronous HTTPS lyrics lookup via LRCLIB with UTF-8 / UTF-16 / GBK detection and dual-line bilingual display.
-- **Ultra-Light Background Playback (`sys-orpheus`) &amp; Tesla Overlay (`OrpheusOverlay.ovl`)**
-  - Compact `sys-orpheus` sysmodule (`256 KiB` static heap, `~0.70 MiB` static image + heap footprint, 64-bit 39-bit NPDM) built for modern Atmosphère (`HOS 19/20/21+`).
-  - Uses a two-stage `svcWaitSynchronization` + `svcReplyAndReceive` CMIF IPC loop and `HOS 12+` `sm:tipc` service probe, dynamic `FsPriority_Realtime` disk priority during active playback, `pscm` sleep-state pause/ack protection, and `gpio` 3.5mm jack unplug auto-pause.
-  - Releases `audout` completely whenever paused, stopped, or asleep so games keep full audio resources without conflict.
-  - Press `HOME` or `+` in `Orpheus.nro` to hand off queue, exact timestamp, loop mode, and volume automatically; reopen `Orpheus.nro` to resume in foreground.
-  - In `OrpheusOverlay.ovl`, opening with an empty background queue automatically scans your SD music directories for instant in-game playback.
+  - Smooth circular touch wheel for scrolling tracks or adjusting volume alongside full physical controller support.
+  - Clean **straight linear progress bar** across all player views with fade transitions.
+- **Direct `libnx` `audout` Foreground Thread (`v1.3.0`)**
+  - Replaced SDL2 audio with a dedicated high-priority (`0x2B`) `libnx` `audout` output thread (`4 × 4096` page-aligned buffers), eliminating audio distortion during UI/cover rendering and releasing `audout` immediately on `+` exit or pause.
+- **Native Seamless Handoff to Fixed `sys-triplayer` (`"tri"` IPC)**
+  - Press `HOME`, `+`, or tap the top-right Background panel in `Orpheus.nro` to hand off your track queue, exact position, volume, and loop mode to **`sys-triplayer`** (`TID 4200000000000FFF`).
+  - Control background music in games via **`ovl-TriPlayer.ovl`**, and reopen `Orpheus.nro` to resume in the foreground with synced bilingual lyrics.
+- **Lossless Decoding &amp; Multi-Source Bilingual Lyrics**
+  - Supports **FLAC (up to 24-bit), WAV, AIFF / AIFC, MP3, and OGG (Vorbis)** in both foreground `Orpheus.nro` and fixed `sys-triplayer`.
+  - Loads `.lrc` / `.txt`, embedded tags (`ID3v2`, FLAC/OGG, WAV, M4A, APEv2), offline SD cache (`sdmc:/Orpheus/lyrics_cache/`), and native HTTPS lookup (`lrclib.net`).
+
+---
+
+## TriPlayer Bug Fixes Included
+
+Instead of shipping a separate custom background module, `v1.3.0` integrates **TriPlayer** (`sys-triplayer` + `ovl-TriPlayer.ovl`) directly with its major upstream issues fixed:
+
+- **Fixed Game Audio Crashes &amp; High RAM Usage (`#70`, `#31`, `#39`, `#80`)**: Replaced TriPlayer's permanently-held `audren` driver with on-demand `libnx` `audout` (`4 × 4096` buffers, closed immediately on pause/stop/sleep) and reduced static heap from `2 MiB` to `512 KiB` (`0x80000`).
+- **Fixed Modern HOS / `npdmtool` Build &amp; Boot Issues (`#81`, `#69`)**: Updated `sys-triplayer.json` to `program_id`, 39-bit `address_space_type: 3`, and `force_debug: false`; replaced `minIni` and `mpg123`/`freetype`/`libpng` external portlib requirements with clean-room self-contained decoders + `stb_image`.
+- **Fixed `R` Button Breaking in Games (`#77`)**: Removed sysmodule `padConfigureInput` hijack from `NX::Hid` and disabled intrusive combo polling by default.
+- **Fixed Overlay Crashes, Empty Queue &amp; Seeking (`#71`, `#79`, `#48`, `#50`)**: Rebuilt `ovl-TriPlayer.ovl` with modern `masagrator/libtesla`, removed the hard failure when `/switch/TriPlayer/data.sqlite3` is absent, added automatic `sdmc:/music` scanning when opened empty, fixed `0/0` progress-bar NaN, added `L`/`R` ±10s seek + `ZL`/`ZR` volume, and fixed IPC shutdown hang on `Quit`.
 
 ---
 
 ## Installation
 
-> For full directory lists, control charts, and troubleshooting, read the complete manual: [**docs/USAGE_GUIDE.md**](docs/USAGE_GUIDE.md).
+> For detailed instructions, read [**docs/USAGE_GUIDE.md**](docs/USAGE_GUIDE.md).
 
 ### 1. Download Release (`v1.3.0`)
 
-Download from [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/SirenMusicPlayer/releases/latest):
+From [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/SirenMusicPlayer/releases/latest):
 
-| Package | Contents | Use Case |
+| File | Contents | Purpose |
 | :--- | :--- | :--- |
-| **`Orpheus-v1.3.0-Homebrew-Full.zip`** (**Recommended**) | `Orpheus.nro` + `sys-orpheus` sysmodule + `OrpheusOverlay.ovl` | **Full experience**: foreground Click Wheel/lyrics + seamless background playback in games and on HOME screen |
-| **`Orpheus-v1.3.0-Switch.nro`** | Standalone `Orpheus.nro` | **Foreground only**: play local lossless music with lyrics without installing any sysmodule (suspends on HOME) |
+| **`Orpheus-v1.3.0-Switch.nro`** | Main player app (`Orpheus.nro`) | Foreground Click Wheel player + lyrics + TriPlayer IPC handoff |
+| **`TriPlayer-Fixed-v1.3.0-Switch.zip`** | Fixed `sys-triplayer` (`4200000000000FFF/exefs.nsp`) + `ovl-TriPlayer.ovl` | Required only if you want background audio on HOME screen and in games |
 
 ### 2. Deploy to SD Card
 
-#### Option A: Full Suite (Background Playback + In-Game Overlay)
-
-1. Extract **`Orpheus-v1.3.0-Homebrew-Full.zip`** directly to the **root of your SD card** (merge `atmosphere/` and `switch/` folders if prompted).
-2. Verify the SD card layout:
+1. Rename `Orpheus-v1.3.0-Switch.nro` to `Orpheus.nro` and copy it to:
+   ```text
+   sdmc:/switch/Orpheus/Orpheus.nro
+   ```
+2. *(For background playback)* Extract **`TriPlayer-Fixed-v1.3.0-Switch.zip`** to the **root of your SD card**:
    ```text
    sdmc:/
-   ├── atmosphere/
-   │   └── contents/
-   │       └── 4200000000051234/
-   │           ├── exefs.nsp          # sys-orpheus background audio module
-   │           ├── toolbox.json       # Toolbox / Ultrahand toggle metadata
-   │           └── flags/
-   │               └── boot2.flag     # Auto-start at boot (delete to launch manually)
-   └── switch/
-       ├── Orpheus/
-       │   └── Orpheus.nro            # Main player app
-       └── .overlays/
-           └── OrpheusOverlay.ovl     # Tesla / Ultrahand in-game overlay
+   ├── atmosphere/contents/4200000000000FFF/
+   │   ├── exefs.nsp
+   │   ├── toolbox.json
+   │   └── flags/boot2.flag
+   └── switch/.overlays/
+       └── ovl-TriPlayer.ovl
    ```
-3. **Reboot your console into Atmosphère** so `sys-orpheus` loads on boot (or toggle it in Hekate Toolbox / Ultrahand).
-4. Place audio files in `sdmc:/music/` and launch **Orpheus** from Homebrew Menu.
-
-#### Option B: Foreground `.nro` Only
-
-1. Rename `Orpheus-v1.3.0-Switch.nro` to `Orpheus.nro` and place it at `sdmc:/switch/Orpheus/Orpheus.nro`.
-2. Launch directly from Homebrew Menu (no reboot required).
+3. **Perform a full Reboot** into Atmosphère so `sys-triplayer` loads cleanly.
+4. Put audio files in `sdmc:/music/` and launch **Orpheus** from Homebrew Menu.
 
 ---
 
 ## Lyrics and Online Matching
 
-Orpheus searches lyrics in strict priority order:
-1. Sidecar `.lrc` / timestamped `.txt` in the track folder, `lyrics/` / `Lyrics/` / `lrc/`, `sdmc:/music/lyrics/`, `sdmc:/lyrics/`, `sdmc:/Orpheus/lyrics/`, etc.
-2. Embedded lyrics inside audio tags (`ID3v2 USLT/SYLT/TXXX`, FLAC/OGG Vorbis comments, RIFF WAV, M4A `©lyr`, APEv2).
+Priority order:
+1. Local `.lrc` / timestamped `.txt` (track folder, `lyrics/`, `sdmc:/music/lyrics/`, `sdmc:/Orpheus/lyrics/`, etc.).
+2. Embedded tags (`ID3v2`, FLAC/OGG Vorbis, WAV, M4A, APEv2).
 3. Offline cache at `sdmc:/Orpheus/lyrics_cache/`.
-4. Background native `libnx` HTTPS query to `lrclib.net` (when Wi-Fi is connected), automatically cached to SD for offline reuse.
+4. Background native HTTPS query to `lrclib.net`.
 
 ---
 
 ## Background Playback and Overlay
 
-- **In `Orpheus.nro`**: The top-right **`后台:开`** / **`后台听歌`** pill opens the Background Audio panel:
-  - `A`: Hand off current track/queue to `sys-orpheus` immediately and exit to HOME.
-  - `Y`: Toggle automatic `HOME` / `+` handoff.
-  - `X`: Stop `sys-orpheus` background playback immediately.
-- **In-Game Tesla Overlay (`OrpheusOverlay.ovl`)**: Press `L + D-Pad Down + R3` (default Tesla combo) -> select **Orpheus**:
-  - Play/Pause, Seek (`L` -10s / `R` +10s), Next/Prev, Volume (`ZL`/`ZR` anywhere), Loop Mode (`Loop All` / `Loop One` / `Shuffle`), Queue Browser, Scan SD Music, and Stop Background Audio.
+- **In `Orpheus.nro`**: Tap **`后台:开`** / **`后台听歌`** (top-right):
+  - `A`: Hand off current queue &amp; timestamp to `sys-triplayer` immediately and exit.
+  - `Y`: Toggle automatic handoff on `HOME` / `+`.
+  - `X`: Stop `sys-triplayer` background playback.
+- **In-Game Overlay (`ovl-TriPlayer.ovl`)**: Press `L + Down + R3` → **TriPlayer**:
+  - Play/Pause, Previous/Next, `L`/`R` (±10s seek), `ZL`/`ZR` (volume ±5%), Repeat, Shuffle, and `Stop Sysmodule`.
 
 ---
 
@@ -162,63 +154,30 @@ Orpheus searches lyrics in strict priority order:
 
 | Input | Library View | Now Playing / Lyrics View |
 | :--- | :--- | :--- |
-| **`↑` / `↓` / Left Stick** | Scroll tracks | Volume ±5% (D-Pad) |
+| **`↑` / `↓` / Left Stick** | Scroll tracks | D-Pad Volume ±5% |
 | **Right Stick `↑` / `↓`** | Volume ±5% | Volume ±5% |
 | **Left Stick `←` / `→`** | — | Seek -10s / +10s |
-| **`A`** | Play / Pause selected track | Play / Pause |
-| **`L` / `R` or `←` / `→`** | Previous / Next track | Previous / Next track |
+| **`A`** | Play / Pause | Play / Pause |
+| **`L` / `R` or `←` / `→`** | Prev / Next | Prev / Next |
 | **`X`** | Open Now Playing / Lyrics | Back to Library |
 | **`Y`** | Toggle Portrait / Landscape | Toggle Portrait / Landscape |
 | **`ZL` / `ZR`** | Favorite / Cycle Theme | Favorite / Cycle Theme |
-| **`-`** | Search Library (OS Keyboard) | Search Library |
-| **`+` / `HOME`** | Exit / Auto Handoff to `sys-orpheus` | Exit / Auto Handoff |
+| **`-`** | Search Library | Search Library |
+| **`+` / `HOME`** | Exit / Auto Handoff to `sys-triplayer` | Exit / Auto Handoff |
 
 ---
 
 ## Building from Source
 
-Requires [devkitPro `devkitA64`](https://devkitpro.org/) + `libnx`:
-
 ```bash
 export DEVKITPRO=/opt/devkitpro
 export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
 
-# 1. Main Player (.nro)
+# 1. Orpheus player
 make clean && make -j$(nproc)
 
-# 2. Background Audio Sysmodule (sys-orpheus -> sysmodule/sys-orpheus.nsp)
-make -C sysmodule clean && make -C sysmodule -j$(nproc)
-
-# 3. Tesla Overlay (requires libtesla in overlay/libs/libtesla)
-make -C overlay clean && make -C overlay -j$(nproc)
+# 2. Fixed TriPlayer Sysmodule & Overlay (requires libtesla at triplayer/Overlay/libs/libTesla)
+make -C triplayer/Common/libs/SQLite -j$(nproc)
+make -C triplayer/Sysmodule clean && make -C triplayer/Sysmodule -j$(nproc)
+make -C triplayer/Overlay clean && make -C triplayer/Overlay -j$(nproc)
 ```
-
----
-
-## FAQ
-
-<details>
-<summary><b>1. How do I cleanly uninstall an older plugin version before updating?</b></summary>
-
-1. Connect your SD card via reader or Hekate UMS (`Tools → USB Tools → SD Card`).
-2. Delete `sdmc:/atmosphere/contents/4200000000051234/` and any old overlay file in `sdmc:/switch/.overlays/` (`SireneOverlay.ovl` or `OrpheusOverlay.ovl`).
-3. Extract `Orpheus-v1.3.0-Homebrew-Full.zip` to the SD root and **perform a full Reboot** (not Sleep) so memory reloads cleanly.
-
-</details>
-
-<details>
-<summary><b>2. Why does background audio stop on HOME?</b></summary>
-
-- Make sure you installed **`Orpheus-v1.3.0-Homebrew-Full.zip`** (not just the standalone `.nro`).
-- Check that `sdmc:/atmosphere/contents/4200000000051234/exefs.nsp` and `flags/boot2.flag` exist, then **reboot**.
-- Confirm the top-right status badge inside `Orpheus.nro` says **`后台:开`**.
-
-</details>
-
-<details>
-<summary><b>3. What about sleep mode or unplugging wired headphones?</b></summary>
-
-- `sys-orpheus` monitors `pscm` power-state requests and cleanly pauses & releases `audout` before entering sleep, preventing post-wake audio corruption.
-- Removing 3.5mm headphones (`gpio` pad `0x15` `Low -> High` transition) automatically pauses background playback.
-
-</details>

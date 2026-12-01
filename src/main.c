@@ -17,7 +17,7 @@
 #include "util.h"
 #include "decode.h"
 #ifdef __SWITCH__
-#include "orpheus_ipc.h"
+#include "tri_ipc.h"
 #endif
 
 extern const unsigned char font_ttf_start[];
@@ -1593,11 +1593,11 @@ static void handle_touch_vol_panel(TouchInfo* t) {
 
 static int bg_refresh_connection(void) {
 #ifdef __SWITCH__
-    if (orpheus_ipc_is_connected()) {
+    if (tri_ipc_is_connected()) {
         g_bg_available = 1;
         return 1;
     }
-    g_bg_available = (orpheus_ipc_connect() == 0) ? 1 : 0;
+    g_bg_available = (tri_ipc_connect() == 0) ? 1 : 0;
     return g_bg_available;
 #else
     g_bg_available = 0;
@@ -1613,35 +1613,35 @@ static int bg_handoff_session(int allow_paused) {
     if (!allow_paused && was_paused) return 0;
 
     double pos = audio_position();
-    /* 先释放前台 audout 会话，避免与 sys-orpheus 竞争音频输出 */
+    /* 先释放前台 audout 会话，避免与 sys-triplayer 竞争音频输出 */
     audio_suspend();
 
-    orpheus_ipc_queue_clear();
+    tri_ipc_queue_clear();
     int start = 0;
-    if (ntracks > ORP_BG_MAX_QUEUE) {
-        start = playing_idx - (ORP_BG_MAX_QUEUE / 2);
+    if (ntracks > TRI_BG_MAX_QUEUE) {
+        start = playing_idx - (TRI_BG_MAX_QUEUE / 2);
         if (start < 0) start = 0;
-        if (start + ORP_BG_MAX_QUEUE > ntracks) start = ntracks - ORP_BG_MAX_QUEUE;
+        if (start + TRI_BG_MAX_QUEUE > ntracks) start = ntracks - TRI_BG_MAX_QUEUE;
     }
-    int end = start + ORP_BG_MAX_QUEUE;
+    int end = start + TRI_BG_MAX_QUEUE;
     if (end > ntracks) end = ntracks;
 
     int32_t bg_idx = -1;
     for (int i = start; i < end; i++) {
         if (i == playing_idx) bg_idx = (int32_t)(i - start);
-        orpheus_ipc_queue_add(tracks[i].path);
+        tri_ipc_queue_add(tracks[i].path);
     }
 
-    orpheus_ipc_set_volume(audio_volume());
-    orpheus_ipc_set_mode((uint32_t)play_mode);
+    tri_ipc_set_volume(audio_volume());
+    tri_ipc_set_mode((uint32_t)play_mode);
     int ok = 0;
     if (bg_idx >= 0) {
-        ok = (orpheus_ipc_queue_play_index(bg_idx, pos) == 0);
+        ok = (tri_ipc_queue_play_index(bg_idx, pos) == 0);
     } else {
-        ok = (orpheus_ipc_play_path(tracks[playing_idx].path, pos) == 0);
+        ok = (tri_ipc_play_path(tracks[playing_idx].path, pos) == 0);
     }
     if (ok && was_paused) {
-        orpheus_ipc_set_paused(1);
+        tri_ipc_pause();
     }
     if (ok) g_bg_handed_off = 1;
     return ok;
@@ -1663,9 +1663,9 @@ static void bg_takeover_from_sysmodule(int restore_device) {
         g_bg_handed_off = 0;
         return;
     }
-    OrpheusBgStatus st;
-    int got_status = (orpheus_ipc_get_status(&st) == 0);
-    int active = got_status && (st.state == ORP_STATE_PLAYING || st.state == ORP_STATE_PAUSED) && st.path[0];
+    TriBgMeta st;
+    int got_status = (tri_ipc_get_meta(&st) == 0);
+    int active = got_status && (st.status == TRI_STATUS_PLAYING || st.status == TRI_STATUS_PAUSED) && st.path[0];
 
     if (!active) {
         if (restore_device) audio_resume_device();
@@ -1678,11 +1678,14 @@ static void bg_takeover_from_sysmodule(int restore_device) {
         if (strcasecmp(tracks[i].path, st.path) == 0) { match = i; break; }
     }
 
-    if (st.play_mode < MODE_COUNT) play_mode = (int)st.play_mode;
-    if (st.volume >= 0.0f && st.volume <= 1.0f) audio_set_volume(st.volume);
+    if (st.shuffle) play_mode = MODE_SHUFFLE;
+    else if (st.repeat == 1) play_mode = MODE_LOOP_ONE;
+    else play_mode = MODE_LOOP_ALL;
 
-    /* 先停掉 sys-orpheus 并等待释放 audout，再重新打开前台音频设备 */
-    orpheus_ipc_stop();
+    if (st.volume >= 0.0f && st.volume <= 100.0f) audio_set_volume(st.volume / 100.0f);
+
+    /* 先停掉 sys-triplayer 播放并等待释放 audout，再重新打开前台音频设备 */
+    tri_ipc_stop_playback();
     plat_sleep_ms(60);
     if (restore_device) audio_resume_device();
     g_bg_handed_off = 0;
@@ -1692,16 +1695,16 @@ static void bg_takeover_from_sysmodule(int restore_device) {
     sel = match;
     ensure_pos_visible(sel_pos());
     load_track(match);
-    if (st.position_sec > 0.5) {
+    if (st.pos_sec > 0.5) {
         for (int tries = 0; tries < 80 && audio_status() != 2; tries++) {
             plat_sleep_ms(10);
         }
-        if (audio_status() == 2) audio_seek(st.position_sec);
+        if (audio_status() == 2) audio_seek(st.pos_sec);
     }
-    if (st.state == ORP_STATE_PAUSED) {
+    if (st.status == TRI_STATUS_PAUSED) {
         audio_pause();
     }
-    show_toast("已从后台接管播放");
+    show_toast("已从 TriPlayer 后台接管播放");
 #else
     (void)restore_device;
 #endif
@@ -1736,7 +1739,7 @@ static void on_switch_applet_hook(AppletHookType hook, void* param) {
 static void bg_stop_remote(void) {
 #ifdef __SWITCH__
     if (bg_refresh_connection()) {
-        orpheus_ipc_stop();
+        tri_ipc_stop_playback();
     }
 #endif
     g_bg_handed_off = 0;
@@ -1756,7 +1759,7 @@ static void handle_touch_bg_panel(TouchInfo* t) {
     }
     if (g_bg_available && in_rc(x, y, rc_bg_stop)) {
         bg_stop_remote();
-        show_toast("已停止 sys-orpheus 后台播放");
+        show_toast("已停止 sys-triplayer 后台播放");
         return;
     }
     if (in_rc(x, y, rc_bg_toggle)) {
@@ -1767,7 +1770,7 @@ static void handle_touch_bg_panel(TouchInfo* t) {
     }
     if (in_rc(x, y, rc_bg_retry)) {
         int ok = bg_refresh_connection();
-        show_toast(ok ? "已连接到 sys-orpheus 后台音频插件" : "仍未检测到 sys-orpheus，请确认已部署并重启");
+        show_toast(ok ? "已连接到 sys-triplayer 后台音频插件" : "仍未检测到 sys-triplayer，请确认已部署并重启");
         return;
     }
 }
@@ -3453,7 +3456,7 @@ static void draw_exit_confirm(void) {
     draw_text_centered(screen, font, 21, cx + 20, cx + cw - 20, cy + 30, C_TXT, "退出 Orpheus 播放器？");
     if (has_bg) {
         draw_text_centered(screen, font, 14, cx + 20, cx + cw - 20, cy + 66, C_TXT2,
-                           "已检测到 sys-orpheus，可交给后台继续播放并可在游戏内用浮层控制");
+                           "已检测到 sys-triplayer，可交给后台继续播放并可在游戏内用浮层控制");
 
         int bh = 44;
         int by1 = cy + 104;
@@ -3500,16 +3503,16 @@ static void draw_bg_panel(void) {
     fill_round_rect_aa(screen, cx, cy, cw, ch, 26, C_SURFACE);
     stroke_round_rect_aa(screen, cx, cy, cw, ch, 26, 1, C_WHEEL_RING, 160);
 
-    draw_text(screen, font, 21, cx + 28, cy + 24, C_TXT, "后台听歌与游戏内播放 (sys-orpheus)");
+    draw_text(screen, font, 21, cx + 28, cy + 24, C_TXT, "后台听歌与游戏内播放 (sys-triplayer)");
     rc_bg_close = draw_m3_pill_fixed(cx + cw - 96, cy + 18, 70, 34, 13.5f, "关闭", 1, 0);
 
     if (g_bg_available) {
         draw_text_max(screen, font, 15.0f, cx + 28, cy + 72, C_TONAL_TXT,
-                      "状态：已连接 sys-orpheus 后台音频插件（可切 HOME / 玩游戏时继续听歌）", cw - 56);
+                      "状态：已连接 sys-triplayer 后台音频插件（可切 HOME / 玩游戏时继续听歌）", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 102, C_TXT2,
-                      "• 按 HOME 键切游戏或按 + 退出时，将自动把当前歌单与进度移交后台", cw - 56);
+                      "• 按 HOME 键切游戏或按 + 退出时，将自动把当前歌单与进度移交 TriPlayer 后台", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 128, C_TXT2,
-                      "• 游戏中呼出 Tesla 菜单 → OrpheusOverlay 即可随时切歌、暂停、调音量", cw - 56);
+                      "• 游戏中呼出 Tesla 菜单 → TriPlayer 即可随时切歌、暂停、快进退", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 154, C_TXT2,
                       "• 重新回到 Orpheus.nro 时会自动接管当前曲目、进度并同步显示歌词", cw - 56);
 
@@ -3540,17 +3543,17 @@ static void draw_bg_panel(void) {
         rc_bg_stop = (Rect){ rx2, by2, bw, bh };
     } else {
         draw_text_max(screen, font, 15.0f, cx + 28, cy + 72, C_HEART,
-                      "状态：未检测到 sys-orpheus 后台音频插件（仅 .nro 切出后会被系统挂起）", cw - 56);
+                      "状态：未检测到 sys-triplayer 后台音频插件（仅 .nro 切出后会被系统挂起）", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 106, C_TXT,
                       "启用后台听歌步骤（仅需一次）：", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 134, C_TXT2,
-                      "1. 从 GitHub Release 下载 Orpheus-v1.3.0-Homebrew-Full.zip", cw - 56);
+                      "1. 从 GitHub Release 下载修复版 TriPlayer-Fixed-v1.3.0-Switch.zip", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 160, C_TXT2,
                       "2. 将压缩包内 atmosphere/ 和 switch/ 合并解压到 SD 卡根目录", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 186, C_TXT2,
-                      "3. 重启 Atmosphère（或在 Sysmodules / Ultrahand 中启用 sys-orpheus）", cw - 56);
+                      "3. 重启 Atmosphère（或在 Sysmodules / Ultrahand 中启用 sys-triplayer）", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 212, C_TXT2,
-                      "4. 之后按 HOME 切去玩游戏也会自动在后台继续听歌！", cw - 56);
+                      "4. 之后按 HOME 切去玩游戏也会自动在 TriPlayer 后台继续听歌！", cw - 56);
 
         int bh = 44, by = cy + ch - 68, bw = (cw - 76) / 2;
         fill_round_rect_aa(screen, cx + 28, by, bw, bh, 22, C_ACCENT);
@@ -3601,8 +3604,8 @@ static void draw_diag(void) {
 
     if (!be_is_desktop()) {
         draw_text_max(screen, font, 15.0f, cx + 32, yy + 70, C_TXT2,
-                      g_bg_available ? "后台播放插件 (sys-orpheus)：已连接，可切后台听歌"
-                                     : "后台播放插件 (sys-orpheus)：未检测到（安装后支持后台听歌）",
+                      g_bg_available ? "后台播放插件 (sys-triplayer)：已连接，可切后台听歌"
+                                     : "后台播放插件 (sys-triplayer)：未检测到（安装修复版后支持后台）",
                       cw - 64);
     }
 
@@ -3886,12 +3889,12 @@ int main(int argc, char** argv) {
                 show_toast(bg_auto_handoff ? "自动后台接力：已开启" : "自动后台接力：已关闭");
             } else if (g_bg_available && (down & BTN_X)) {
                 bg_stop_remote();
-                show_toast("已停止 sys-orpheus 后台播放");
+                show_toast("已停止 sys-triplayer 后台播放");
             } else if (down & BTN_A) {
                 if (g_bg_available && playing_idx >= 0) bg_handoff_and_exit();
                 else if (!g_bg_available) {
                     int ok = bg_refresh_connection();
-                    show_toast(ok ? "已连接到 sys-orpheus 后台音频插件" : "仍未检测到 sys-orpheus，请确认已部署并重启");
+                    show_toast(ok ? "已连接到 sys-triplayer 后台音频插件" : "仍未检测到 sys-triplayer，请确认已部署并重启");
                 }
             }
             handle_touch_bg_panel(&touch_now);
@@ -4073,7 +4076,7 @@ int main(int argc, char** argv) {
     audio_exit();
 #ifdef __SWITCH__
     appletUnhook(&g_applet_hook);
-    orpheus_ipc_disconnect();
+    tri_ipc_disconnect();
 #endif
     be_exit();
     if (font) font_free(font);

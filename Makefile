@@ -11,8 +11,8 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET := Orpheus
 BUILD := build
-SOURCES := src common
-INCLUDES := src deps common
+SOURCES := src
+INCLUDES := src deps
 
 APP_TITLE := Orpheus
 APP_DESCRIPTION := Minimalist local audio player for UI & audio study
