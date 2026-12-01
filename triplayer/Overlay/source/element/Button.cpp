@@ -35,7 +35,7 @@ namespace Element {
         }
     }
 
-    void Button::setColour(tsl::gfx::Color col) {
+    void Button::setColour(tsl::Color col) {
         this->colour = col;
     }
 
@@ -64,7 +64,7 @@ namespace Element {
             }
 
             // Draw text properly
-            renderer->drawString(this->text.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, this->getY() + (this->getHeight() + dimensions.second - 6)/2, this->fontSize, tsl::gfx::Color(15, 15, 15, 15));
+            renderer->drawString(this->text.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, this->getY() + (this->getHeight() + dimensions.second - 6)/2, this->fontSize, tsl::style::color::ColorText);
             return;
         }
 
@@ -83,7 +83,7 @@ namespace Element {
             size_t idx = 0;
             for (size_t y = 0; y < img->height; y++) {
                 for (size_t x = 0; x < img->width; x++) {
-                    tsl::gfx::Color tmp = this->colour;
+                    tsl::Color tmp = this->colour;
                     tmp.a = static_cast<u16>(img->pixels[idx + img->channels - 1] >> 4);
                     renderer->setPixelBlendSrc(xOffset + x, yOffset + y, renderer->a(tmp));
                     idx += img->channels;

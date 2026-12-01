@@ -22,8 +22,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: masagrator/libtesla
-          ref: add38a67996eb3e5ae147fbb5f5d5ac14a44ad35
+          repository: WerWolv/libTesla
+          ref: f766e9b607a05e9756843cbd62b3bfb98be1646c
           path: triplayer/Overlay/libs/libTesla
       - name: Build Orpheus NRO + Fixed TriPlayer Sysmodule & Overlay
         run: |

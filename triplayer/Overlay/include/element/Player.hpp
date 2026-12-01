@@ -53,7 +53,7 @@ namespace Element {
             tsl::elm::Element * requestFocus(tsl::elm::Element *, tsl::FocusDirection) override;
             void draw(tsl::gfx::Renderer *) override;
             void layout(u16, u16, u16, u16) override;
-            bool onTouch(u32 x, u32 y) override;
+            bool onTouch(tsl::elm::TouchEvent event, s32 currX, s32 currY, s32 prevX, s32 prevY, s32 initialX, s32 initialY) override;
 
             // Delete all button elements
             ~Player();

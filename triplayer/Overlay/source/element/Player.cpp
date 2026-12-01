@@ -249,49 +249,44 @@ namespace Element {
         }
         nextY += this->getWidth() * 0.875;
 
-        const tsl::gfx::Color colorText(0xF, 0xF, 0xF, 0xF);
-        const tsl::gfx::Color colorDesc(0xA, 0xA, 0xA, 0xF);
-        const tsl::gfx::Color colorHandle(0x6, 0x6, 0x6, 0xF);
-        const tsl::gfx::Color colorHighlight(0x5, 0xC, 0xA, 0xF);
-
         // Song title (centered)
         dimensions = renderer->drawString(this->title.c_str(), false, 0, 0, TITLE_FONT_SIZE, 0x0);
-        renderer->drawString(this->title.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, TITLE_FONT_SIZE, colorText);
+        renderer->drawString(this->title.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, TITLE_FONT_SIZE, tsl::style::color::ColorText);
         nextY += dimensions.second * 1.3;
 
         // Song artist(s) (centered)
         dimensions = renderer->drawString(this->artist.c_str(), false, 0, 0, ARTIST_FONT_SIZE, 0x0);
-        renderer->drawString(this->artist.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, ARTIST_FONT_SIZE, colorDesc);
+        renderer->drawString(this->artist.c_str(), false, this->getX() + (this->getWidth() - dimensions.first)/2, nextY, ARTIST_FONT_SIZE, tsl::style::color::ColorDescription);
         nextY += dimensions.second * 2;
 
         // Position (get width to right align)
         dimensions = renderer->drawString(this->position.c_str(), false, 0, 0, TIME_FONT_SIZE, 0x0);
-        renderer->drawString(this->position.c_str(), false, this->getX() + this->getWidth() * 0.15 - dimensions.first, nextY, TIME_FONT_SIZE, colorText);
+        renderer->drawString(this->position.c_str(), false, this->getX() + this->getWidth() * 0.15 - dimensions.first, nextY, TIME_FONT_SIZE, tsl::style::color::ColorText);
 
         // Duration
-        renderer->drawString(this->duration.c_str(), false, this->getX() + this->getWidth() * 0.85, nextY, TIME_FONT_SIZE, colorText);
+        renderer->drawString(this->duration.c_str(), false, this->getX() + this->getWidth() * 0.85, nextY, TIME_FONT_SIZE, tsl::style::color::ColorText);
         nextY -= 6;
 
         // Straight progress bar (guarded against division by zero)
-        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, this->getWidth() * 0.6, 4, colorHandle);
+        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, this->getWidth() * 0.6, 4, tsl::style::color::ColorHandle);
         double frac = (this->durationSecs > 0)
             ? (static_cast<double>(this->positionSecs) / static_cast<double>(this->durationSecs))
             : 0.0;
         if (frac < 0.0) frac = 0.0;
         if (frac > 1.0) frac = 1.0;
-        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, (this->getWidth() * 0.6) * frac, 4, colorHighlight);
+        renderer->drawRect(this->getX() + this->getWidth() * 0.2, nextY - 2, (this->getWidth() * 0.6) * frac, 4, tsl::style::color::ColorHighlight);
 
         // Show play/pause button based on state
         this->play->showAltImage(this->playing);
         this->play->frame(renderer);
 
         // Show repeat icon and colour based on state
-        this->repeat->setColour(this->repeatOn ? colorHighlight : colorHandle);
+        this->repeat->setColour(this->repeatOn ? tsl::style::color::ColorHighlight : tsl::style::color::ColorHandle);
         this->repeat->showAltImage(this->repeatOne);
         this->repeat->frame(renderer);
 
         // Set shuffle colour based on if it's on or not
-        this->shuffle->setColour(this->shuffled ? colorHighlight : colorHandle);
+        this->shuffle->setColour(this->shuffled ? tsl::style::color::ColorHighlight : tsl::style::color::ColorHandle);
         this->shuffle->frame(renderer);
 
         // Simply draw other buttons
@@ -320,9 +315,14 @@ namespace Element {
         this->stop->setBoundaries(this->getX() + (this->getWidth() - 162)/2, nextY, this->stop->getWidth(), this->stop->getHeight());
     }
 
-    bool Player::onTouch(u32 currX, u32 currY) {
-        s32 x = static_cast<s32>(currX);
-        s32 y = static_cast<s32>(currY);
+    bool Player::onTouch(tsl::elm::TouchEvent event, s32 currX, s32 currY, s32 prevX, s32 prevY, s32 initialX, s32 initialY) {
+        (void)prevX; (void)prevY; (void)initialX; (void)initialY;
+        if (event != tsl::elm::TouchEvent::Release) {
+            return this->inBounds(currX, currY);
+        }
+
+        s32 x = currX;
+        s32 y = currY;
 
         if (x > this->shuffle->getX() && x < this->shuffle->getX() + this->shuffle->getWidth() && y > this->shuffle->getY() && y < this->shuffle->getY() + this->shuffle->getHeight()) {
             this->shuffle->runCallback();

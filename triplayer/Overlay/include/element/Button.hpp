@@ -12,7 +12,7 @@ namespace Element {
             Bitmap image;                       // Actual image to render
             Bitmap altImage;                    // Secondary image to swap to
             bool showAlt;                       // Whether to show alternate image
-            tsl::gfx::Color colour;             // Colour to draw image in
+            tsl::Color colour;                  // Colour to draw image in
 
             unsigned short fontSize;            // Font size for text
             std::string text;                   // Text to draw
@@ -31,7 +31,7 @@ namespace Element {
             // Toggle between images
             void showAltImage(const bool);
             // Set colour to render image with
-            void setColour(tsl::gfx::Color);
+            void setColour(tsl::Color);
 
             // Call assigned callback
             void runCallback();
