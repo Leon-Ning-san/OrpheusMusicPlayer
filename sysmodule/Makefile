@@ -9,14 +9,14 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
-TARGET      := sys-sirene
+TARGET      := sys-orpheus
 BUILD       := build
-CONFIG_JSON := sys-sirene.json
+CONFIG_JSON := sys-orpheus.json
 
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
 CFLAGS := -Os -DNDEBUG -fno-math-errno -Wall -ffunction-sections -fdata-sections $(ARCH) \
-          -D__SWITCH__ -DSIRENE_SYSMODULE -DDR_FLAC_NO_OGG -DSTB_VORBIS_NO_PUSHDATA_API \
+          -D__SWITCH__ -DORPHEUS_SYSMODULE -DDR_FLAC_NO_OGG -DSTB_VORBIS_NO_PUSHDATA_API \
           -I$(TOPDIR)/source -I$(TOPDIR)/../common -I$(TOPDIR)/../src -I$(TOPDIR)/../deps \
           -I$(DEVKITPRO)/libnx/include -I$(PORTLIBS)/include
 
@@ -48,7 +48,7 @@ $(BUILD):
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 clean:
-	@echo clean sys-sirene ...
+	@echo clean sys-orpheus ...
 	@rm -fr $(BUILD) $(TARGET).nsp $(TARGET).nso $(TARGET).npdm $(TARGET).elf $(TARGET).lst exefs
 
 else

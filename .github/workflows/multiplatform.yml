@@ -1,4 +1,4 @@
-name: Multi-Platform Release Build (v1.3.0)
+name: Orpheus Switch Release Build (v1.3.0)
 
 on:
   push:
@@ -8,10 +8,7 @@ on:
       - 'common/**'
       - 'sysmodule/**'
       - 'overlay/**'
-      - 'desktop_src/**'
-      - 'desktop_deps/**'
       - 'Makefile'
-      - 'Makefile.desktop'
       - '.github/workflows/multiplatform.yml'
   workflow_dispatch:
 
@@ -19,93 +16,6 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
-        with:
-          msysystem: mingw64
-          update: false
-          install: mingw-w64-x86_64-gcc
-      - name: Build Sirene Windows x64 (C++17)
-        shell: msys2 {0}
-        run: |
-          windres desktop_src/sirene.rc -O coff -o desktop_src/sirene_res.o
-          for f in src/audio.c src/decode.c src/draw.c src/draw_text.c src/lrc.c src/meta.c src/util.c desktop_src/desktop_lua.c; do
-            gcc -O3 -fno-math-errno -Wall -Wextra -Isrc -Ideps -Idesktop_deps/lua -Idesktop_deps/qr -c "$f" -o "${f%.c}.o"
-          done
-          gcc -c desktop_src/desktop_blobs.S -o desktop_src/desktop_blobs.o
-          g++ -std=c++17 -O3 -fno-math-errno -Wall -Wextra -Isrc -Ideps -Idesktop_deps/lua -Idesktop_deps/qr -c desktop_src/desktop_main.cpp -o desktop_src/desktop_main.o
-          g++ -std=c++17 -O3 -fno-math-errno -Wall -Wextra -Isrc -Ideps -Idesktop_deps/lua -Idesktop_deps/qr -c desktop_src/desktop_plugin.cpp -o desktop_src/desktop_plugin.o
-          g++ -std=c++17 -O3 -fno-math-errno -Wall -Wextra -Isrc -Ideps -Idesktop_deps/lua -Idesktop_deps/qr -c desktop_src/desktop_win.cpp -o desktop_src/desktop_win.o
-          g++ src/audio.o src/decode.o src/draw.o src/draw_text.o src/lrc.o src/meta.o src/util.o \
-            desktop_src/desktop_lua.o desktop_src/desktop_main.o desktop_src/desktop_plugin.o desktop_src/desktop_win.o desktop_src/desktop_blobs.o desktop_src/sirene_res.o \
-            -o Sirene-v1.3.0-Windows-x64.exe \
-            -static -static-libgcc -static-libstdc++ -mwindows -lgdi32 -luser32 -lshell32 -lole32 -lcomdlg32 -lwinmm -luuid -lm
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64
-          path: Sirene-v1.3.0-Windows-x64.exe
-
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install SDL2 dev packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl2-dev pkg-config
-      - name: Build Sirene Linux x86_64
-        run: |
-          make -f Makefile.desktop
-          ldd Sirene
-          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./Sirene &
-          SPID=$!
-          sleep 1
-          kill -0 "$SPID"
-          kill -TERM "$SPID"
-          wait "$SPID" || true
-          mkdir -p dist-linux
-          cp Sirene icon.jpg README.md dist-linux/
-          tar -czvf Sirene-v1.3.0-Linux-x86_64.tar.gz -C dist-linux .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-x86_64
-          path: Sirene-v1.3.0-Linux-x86_64.tar.gz
-
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install SDL2 via Homebrew
-        run: |
-          brew install sdl2 pkg-config dylibbundler
-      - name: Build Sirene macOS App
-        run: |
-          make -f Makefile.desktop macos-app
-          dylibbundler -od -b -x Sirène.app/Contents/MacOS/Sirene -d Sirène.app/Contents/Frameworks/ -p @executable_path/../Frameworks/
-          SDL3_LIB="$(brew --prefix sdl3 2>/dev/null)/lib/libSDL3.0.dylib"
-          if [ -f "$SDL3_LIB" ]; then
-            cp -L "$SDL3_LIB" Sirène.app/Contents/Frameworks/libSDL3.0.dylib
-            chmod 755 Sirène.app/Contents/Frameworks/libSDL3.0.dylib
-            install_name_tool -id "@executable_path/../Frameworks/libSDL3.0.dylib" Sirène.app/Contents/Frameworks/libSDL3.0.dylib
-            ln -sf libSDL3.0.dylib Sirène.app/Contents/Frameworks/libSDL3.dylib
-          fi
-          codesign --force --deep --sign - Sirène.app
-          otool -L Sirène.app/Contents/MacOS/Sirene Sirène.app/Contents/Frameworks/libSDL2-2.0.0.dylib
-          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./Sirène.app/Contents/MacOS/Sirene &
-          SPID=$!
-          sleep 1
-          kill -0 "$SPID"
-          kill -TERM "$SPID"
-          wait "$SPID" || true
-          zip -ry Sirene-v1.3.0-macOS-arm64.zip Sirène.app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-arm64
-          path: Sirene-v1.3.0-macOS-arm64.zip
-
   build-switch:
     runs-on: ubuntu-latest
     container:
@@ -117,7 +27,7 @@ jobs:
           repository: masagrator/libtesla
           ref: add38a67996eb3e5ae147fbb5f5d5ac14a44ad35
           path: overlay/libs/libtesla
-      - name: Build Sirene NRO + sys-sirene + Tesla Overlay (Open-Source Homebrew)
+      - name: Build Orpheus NRO + sys-orpheus + Tesla Overlay
         run: |
           source /etc/profile.d/devkit-env.sh || true
           export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
@@ -125,80 +35,79 @@ jobs:
 
           # 1. Main .nro player
           make clean && make -j$(nproc)
-          mv PureMusic.nro Sirene-v1.3.0-Switch.nro
+          mv Orpheus.nro Orpheus-v1.3.0-Switch.nro
 
-          # 2. Background audio sysmodule (sys-sirene -> exefs.nsp)
+          # 2. Background audio sysmodule (sys-orpheus -> exefs.nsp)
           make -C sysmodule clean && make -C sysmodule -j$(nproc)
-          python3 -c "import struct; d=open('sysmodule/sys-sirene.nso','rb').read(); t=struct.unpack_from('<I',d,0x18)[0]; r=struct.unpack_from('<I',d,0x28)[0]; dm,ds,bs=struct.unpack_from('<III',d,0x34); tot=dm+ds+bs; print(f'sys-sirene NSO: text={t//1024}KiB ro={r//1024}KiB data={ds//1024}KiB bss={bs//1024}KiB TOTAL={tot/1024:.1f}KiB ({tot/1048576:.2f}MiB)')"
+          python3 -c "import struct; d=open('sysmodule/sys-orpheus.nso','rb').read(); t=struct.unpack_from('<I',d,0x18)[0]; r=struct.unpack_from('<I',d,0x28)[0]; dm,ds,bs=struct.unpack_from('<III',d,0x34); tot=dm+ds+bs; print(f'sys-orpheus NSO: text={t//1024}KiB ro={r//1024}KiB data={ds//1024}KiB bss={bs//1024}KiB TOTAL={tot/1024:.1f}KiB ({tot/1048576:.2f}MiB)')"
 
-          # 3. Tesla in-game overlay (SireneOverlay.ovl)
+          # 3. Tesla in-game overlay (OrpheusOverlay.ovl)
           make -C overlay clean && make -C overlay -j$(nproc)
 
           # 4. Assemble SD-card-ready Homebrew bundle
           rm -rf dist-homebrew
           mkdir -p dist-homebrew/atmosphere/contents/4200000000051234/flags
-          mkdir -p dist-homebrew/switch/Sirene
+          mkdir -p dist-homebrew/switch/Orpheus
           mkdir -p dist-homebrew/switch/.overlays
-          cp sysmodule/sys-sirene.nsp dist-homebrew/atmosphere/contents/4200000000051234/exefs.nsp
+          cp sysmodule/sys-orpheus.nsp dist-homebrew/atmosphere/contents/4200000000051234/exefs.nsp
           cp sysmodule/toolbox.json dist-homebrew/atmosphere/contents/4200000000051234/toolbox.json
           touch dist-homebrew/atmosphere/contents/4200000000051234/flags/boot2.flag
-          cp Sirene-v1.3.0-Switch.nro dist-homebrew/switch/Sirene/Sirene.nro
-          cp overlay/SireneOverlay.ovl dist-homebrew/switch/.overlays/SireneOverlay.ovl
-          cp README.md DISCLAIMER.md dist-homebrew/switch/Sirene/
+          cp Orpheus-v1.3.0-Switch.nro dist-homebrew/switch/Orpheus/Orpheus.nro
+          cp overlay/OrpheusOverlay.ovl dist-homebrew/switch/.overlays/OrpheusOverlay.ovl
+          cp README.md README.zh-CN.md DISCLAIMER.md DISCLAIMER.zh-CN.md dist-homebrew/switch/Orpheus/
           if command -v zip >/dev/null 2>&1; then
-            (cd dist-homebrew && zip -r ../Sirene-v1.3.0-Homebrew-Full.zip .)
+            (cd dist-homebrew && zip -r ../Orpheus-v1.3.0-Homebrew-Full.zip .)
           else
-            python3 -c "import os, zipfile; z=zipfile.ZipFile('Sirene-v1.3.0-Homebrew-Full.zip','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f),'dist-homebrew')) for r,_,fs in os.walk('dist-homebrew') for f in fs]; z.close()"
+            python3 -c "import os, zipfile; z=zipfile.ZipFile('Orpheus-v1.3.0-Homebrew-Full.zip','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f),'dist-homebrew')) for r,_,fs in os.walk('dist-homebrew') for f in fs]; z.close()"
           fi
-          ls -lh Sirene-v1.3.0-Switch.nro sysmodule/sys-sirene.nsp overlay/SireneOverlay.ovl Sirene-v1.3.0-Homebrew-Full.zip
+          ls -lh Orpheus-v1.3.0-Switch.nro sysmodule/sys-orpheus.nsp overlay/OrpheusOverlay.ovl Orpheus-v1.3.0-Homebrew-Full.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: switch-nro
+          name: switch-homebrew
           path: |
-            Sirene-v1.3.0-Switch.nro
-            Sirene-v1.3.0-Homebrew-Full.zip
+            Orpheus-v1.3.0-Switch.nro
+            Orpheus-v1.3.0-Homebrew-Full.zip
 
   publish-to-release:
-    needs: [ build-windows, build-linux, build-macos, build-switch ]
+    needs: [ build-switch ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Upload all platform packages to Release v1.3.0
+      - name: Publish Switch packages to Release v1.3.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'EOF'
-          Sirène v1.3.0 开源掌机音乐播放器（Homebrew `.nro` + `sys-sirene` 后台播放插件 + Tesla 游戏内浮层 `.ovl` + 桌面伴生版）。
+          **Orpheus v1.3.0** — Clean-room open-source Switch Homebrew music player (`Orpheus.nro` + `sys-orpheus` background sysmodule + `OrpheusOverlay.ovl`).
 
-          ### v1.3.0 核心重构与修复
-          - **彻底重做 Switch 音频引擎（告别音质损坏与退出卡死）**：
-            - 掌机 `.nro` 音频输出由 SDL2 全面切换为 **原生 `libnx` `audout` 独立高优先级音频线程**（`4 × 4096` 页对齐环形直出缓冲，零混音损耗，完全脱离 UI 软渲染阻塞）；
-            - 修复重采样缓冲区边界尾部采样丢失问题，按 `+` 退出 / `audio_suspend` 时毫秒级 cleanly 释放 `audout` 会话，解决退出卡死与与游戏的音频通道冲突。
-          - **重构 `sys-sirene` 后台音频模块（借鉴并改进 TriPlayer 架构设计）**：
-            - **现代两段式 CMIF IPC 服务端**：采用 `svcWaitSynchronization` + `svcAcceptSession` / 分段 `svcReplyAndReceive` 事件循环（配合客户端 `HOS 12+` `sm:tipc` 服务预检），彻底解决启动检测与切出接力卡顿；
-            - **SD 卡实时读盘优先级与四缓冲抗抖动**：后台播放期间动态请求 `FsPriority_Realtime` 并升级 `4 × 4096` 页对齐缓冲（暂停/空闲即降回正常优先级并完全释放 `audout`，避免占用游戏音频资源）；
-            - **休眠保护与耳机拔出自动暂停**：集成 `pscm` 休眠状态监听（入睡前停止并释放 `audout` 后安全应答）与 3.5mm 耳机拔出检测自动暂停（失败自动降级，不影响兼容机型）。
-          - **主程序 `.nro` & Tesla 浮层体验完善**：
-            - **`SireneOverlay.ovl`**：首次打开且后台队列为空时自动扫描 `sdmc:/music`，游戏内无需先开主程序也能直接点播；
-            - **主程序「后台听歌」面板**：新增 `[X] 停止后台播放` 控制按钮与非阻塞启动探测。
-          - **桌面端伴生构建**：同步提供 Windows / Linux / macOS 三端 C++17 原生构建产物。
+          ### What's New in v1.3.0
+          - **Rebranded to Orpheus & Straight Linear Progress Bar**:
+            - Replaced the previous name across the player, sysmodule (`sys-orpheus`, `orp:bg`), and overlay (`OrpheusOverlay.ovl`);
+            - Updated all playback progress bars to a clean straight linear capsule bar.
+          - **Direct `libnx` `audout` Audio Engine (Fixes Crackling & Exit Hang)**:
+            - Replaced foreground SDL2 audio output with a dedicated high-priority (`0x2B`) `libnx` `audout` output thread (`4 × 4096` page-aligned buffers) decoupled from UI software rendering;
+            - Cleanly stops/releases `audout` on pause, suspend, and `+` exit without hanging, and fixes resampler buffer tail skipping.
+          - **Upgraded `sys-orpheus` Background Sysmodule**:
+            - Upgraded to a two-stage `svcWaitSynchronization` + `svcReplyAndReceive` CMIF IPC loop and `HOS 12+` `sm:tipc` service probe (`65100`) so clients never block when the sysmodule is inactive;
+            - Uses `4 × 4096` page-aligned `audout` buffers with dynamic `FsPriority_Realtime` during active playback (released back to `FsPriority_Normal` when paused/idle);
+            - Added `pscm` sleep-mode pause/ack handling and `gpio` 3.5mm headphone-unplug auto-pause; keeps static image + heap footprint compact (`~0.70 MiB`, 64-bit 39-bit NPDM).
+          - **Overlay & Player Usability**:
+            - `OrpheusOverlay.ovl` automatically scans `sdmc:/music` when opened with an empty background queue;
+            - Added `[X] Stop Background Audio` control in the `Orpheus.nro` Background Audio panel.
 
-          > **独立开源与合规声明**：本项目基于 `devkitA64` / `libnx` / `dr_libs` / `stb` 等公开开源工具链从零编写，不含任何官方闭源 SDK、密钥或系统绕过机制，与任何硬件/游戏机制造商无官方关联，不提供任何受版权保护音频资源。下载与运行风险均由使用者自行承担（详见 `DISCLAIMER.md`）。
+          > **Independent Clean-Room Notice**: Built from scratch with `devkitA64`, `libnx`, `dr_libs`, `stb`, and `libtesla`. Contains no proprietary vendor SDKs, keys, or copyrighted media (see `DISCLAIMER.md`).
           EOF
           )
           NOTES="$(printf '%s' "$NOTES" | sed 's/^          //')"
           if ! gh release view v1.3.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create v1.3.0 --repo "${{ github.repository }}" --title "Sirène v1.3.0 (Native audout + Enhanced sys-sirene)" --notes "$NOTES"
+            gh release create v1.3.0 --repo "${{ github.repository }}" --title "Orpheus v1.3.0 (Switch Homebrew)" --notes "$NOTES"
           else
-            gh release edit v1.3.0 --repo "${{ github.repository }}" --notes "$NOTES"
+            gh release edit v1.3.0 --repo "${{ github.repository }}" --title "Orpheus v1.3.0 (Switch Homebrew)" --notes "$NOTES"
           fi
           gh release upload v1.3.0 \
-            artifacts/windows-x64/Sirene-v1.3.0-Windows-x64.exe \
-            artifacts/linux-x86_64/Sirene-v1.3.0-Linux-x86_64.tar.gz \
-            artifacts/macos-arm64/Sirene-v1.3.0-macOS-arm64.zip \
-            artifacts/switch-nro/Sirene-v1.3.0-Switch.nro \
-            artifacts/switch-nro/Sirene-v1.3.0-Homebrew-Full.zip \
+            artifacts/switch-homebrew/Orpheus-v1.3.0-Switch.nro \
+            artifacts/switch-homebrew/Orpheus-v1.3.0-Homebrew-Full.zip \
             --repo "${{ github.repository }}" \
             --clobber

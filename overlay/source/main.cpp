@@ -5,7 +5,7 @@
 #include <cstring>
 #include <string>
 
-#include "sirene_ipc.h"
+#include "orpheus_ipc.h"
 
 namespace {
 
@@ -21,28 +21,28 @@ static std::string fmtTimeStr(double sec) {
 
 static const char* modeLabel(uint32_t m) {
     switch (m) {
-        case SIR_MODE_LOOP_ONE: return "Loop One";
-        case SIR_MODE_SHUFFLE:  return "Shuffle";
+        case ORP_MODE_LOOP_ONE: return "Loop One";
+        case ORP_MODE_SHUFFLE:  return "Shuffle";
         default:                return "Loop All";
     }
 }
 
 static const char* stateLabel(uint32_t s) {
     switch (s) {
-        case SIR_STATE_PLAYING: return "Playing";
-        case SIR_STATE_PAUSED:  return "Paused";
-        case SIR_STATE_OPENING: return "Loading...";
-        case SIR_STATE_ERROR:   return "Decode Error";
+        case ORP_STATE_PLAYING: return "Playing";
+        case ORP_STATE_PAUSED:  return "Paused";
+        case ORP_STATE_OPENING: return "Loading...";
+        case ORP_STATE_ERROR:   return "Decode Error";
         default:                return "Idle";
     }
 }
 
-class SireneQueueGui : public tsl::Gui {
+class OrpheusQueueGui : public tsl::Gui {
 public:
-    explicit SireneQueueGui(uint32_t count) : m_count(count) {}
+    explicit OrpheusQueueGui(uint32_t count) : m_count(count) {}
 
     virtual tsl::elm::Element* createUI() override {
-        auto* frame = new tsl::elm::OverlayFrame("Sirène Queue", "Select track to play");
+        auto* frame = new tsl::elm::OverlayFrame("Orpheus Queue", "Select track to play");
         auto* list  = new tsl::elm::List();
 
         uint32_t limit = m_count > 120 ? 120 : m_count;
@@ -50,14 +50,14 @@ public:
             list->addItem(new tsl::elm::ListItem("Queue is empty (Scan sdmc:/music)"));
         } else {
             for (uint32_t i = 0; i < limit; i++) {
-                SireneBgQueueItem item;
-                if (sirene_ipc_get_queue_item(i, &item) != 0) continue;
+                OrpheusBgQueueItem item;
+                if (orpheus_ipc_get_queue_item(i, &item) != 0) continue;
                 std::string label = item.title[0] ? item.title : item.path;
                 if (label.size() > 34) label = label.substr(0, 31) + "...";
                 auto* row = new tsl::elm::ListItem(label);
                 row->setClickListener([i](u64 keys) {
                     if (keys & HidNpadButton_A) {
-                        sirene_ipc_queue_play_index(static_cast<int32_t>(i), 0.0);
+                        orpheus_ipc_queue_play_index(static_cast<int32_t>(i), 0.0);
                         tsl::goBack();
                         return true;
                     }
@@ -75,29 +75,29 @@ private:
     uint32_t m_count;
 };
 
-class SireneMainGui : public tsl::Gui {
+class OrpheusMainGui : public tsl::Gui {
 public:
-    SireneMainGui() {
+    OrpheusMainGui() {
         std::memset(&m_status, 0, sizeof(m_status));
     }
 
     virtual tsl::elm::Element* createUI() override {
-        auto* frame = new tsl::elm::OverlayFrame("Sirène", "v1.3.0 · Background");
+        auto* frame = new tsl::elm::OverlayFrame("Orpheus", "v1.3.0 · Background");
         auto* list  = new tsl::elm::List();
 
-        m_connected = (sirene_ipc_connect() == 0);
+        m_connected = (orpheus_ipc_connect() == 0);
         if (m_connected) {
-            m_connected = (sirene_ipc_get_status(&m_status) == 0);
+            m_connected = (orpheus_ipc_get_status(&m_status) == 0);
         }
         if (m_connected && m_status.queue_count == 0) {
             uint32_t scanned = 0;
-            if (sirene_ipc_scan_library(&scanned) == 0 && scanned > 0) {
-                sirene_ipc_get_status(&m_status);
+            if (orpheus_ipc_scan_library(&scanned) == 0 && scanned > 0) {
+                orpheus_ipc_get_status(&m_status);
             }
         }
 
         if (!m_connected) {
-            list->addItem(new tsl::elm::ListItem("sys-sirene is not running"));
+            list->addItem(new tsl::elm::ListItem("sys-orpheus is not running"));
             list->addItem(new tsl::elm::ListItem("Enable TID 4200000000051234"));
             frame->setContent(list);
             return frame;
@@ -131,7 +131,7 @@ public:
         m_itemPlay = new tsl::elm::ListItem("Play / Pause");
         m_itemPlay->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {
-                sirene_ipc_set_paused(2);
+                orpheus_ipc_set_paused(2);
                 refreshStatus();
                 return true;
             }
@@ -142,14 +142,14 @@ public:
         auto* itemSeek = new tsl::elm::ListItem("Seek  (L -10s / R +10s)");
         itemSeek->setClickListener([this](u64 keys) {
             if (keys & (HidNpadButton_Right | HidNpadButton_R | HidNpadButton_A)) {
-                sirene_ipc_seek(m_status.position_sec + 10.0);
+                orpheus_ipc_seek(m_status.position_sec + 10.0);
                 refreshStatus();
                 return true;
             }
             if (keys & (HidNpadButton_Left | HidNpadButton_L)) {
                 double p = m_status.position_sec - 10.0;
                 if (p < 0.0) p = 0.0;
-                sirene_ipc_seek(p);
+                orpheus_ipc_seek(p);
                 refreshStatus();
                 return true;
             }
@@ -160,7 +160,7 @@ public:
         auto* itemNext = new tsl::elm::ListItem("Next Track");
         itemNext->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {
-                sirene_ipc_next();
+                orpheus_ipc_next();
                 refreshStatus();
                 return true;
             }
@@ -171,7 +171,7 @@ public:
         auto* itemPrev = new tsl::elm::ListItem("Previous Track");
         itemPrev->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {
-                sirene_ipc_prev();
+                orpheus_ipc_prev();
                 refreshStatus();
                 return true;
             }
@@ -196,8 +196,8 @@ public:
         m_itemMode = new tsl::elm::ListItem("Loop Mode");
         m_itemMode->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {
-                uint32_t nxt = (m_status.play_mode + 1u) % SIR_MODE_COUNT;
-                sirene_ipc_set_mode(nxt);
+                uint32_t nxt = (m_status.play_mode + 1u) % ORP_MODE_COUNT;
+                orpheus_ipc_set_mode(nxt);
                 refreshStatus();
                 return true;
             }
@@ -208,7 +208,7 @@ public:
         m_itemQueue = new tsl::elm::ListItem("Track List");
         m_itemQueue->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {
-                tsl::changeTo<SireneQueueGui>(m_status.queue_count);
+                tsl::changeTo<OrpheusQueueGui>(m_status.queue_count);
                 return true;
             }
             return false;
@@ -219,7 +219,7 @@ public:
         itemScan->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {
                 uint32_t cnt = 0;
-                sirene_ipc_scan_library(&cnt);
+                orpheus_ipc_scan_library(&cnt);
                 refreshStatus();
                 return true;
             }
@@ -230,7 +230,7 @@ public:
         auto* itemStop = new tsl::elm::ListItem("Stop Background Audio");
         itemStop->setClickListener([this](u64 keys) {
             if (keys & HidNpadButton_A) {
-                sirene_ipc_stop();
+                orpheus_ipc_stop();
                 refreshStatus();
                 return true;
             }
@@ -272,7 +272,7 @@ public:
 private:
     bool m_connected = false;
     int  m_tick      = 0;
-    SireneBgStatus m_status;
+    OrpheusBgStatus m_status;
     tsl::elm::ListItem* m_itemPlay  = nullptr;
     tsl::elm::ListItem* m_itemVol   = nullptr;
     tsl::elm::ListItem* m_itemMode  = nullptr;
@@ -282,19 +282,19 @@ private:
         float v = m_status.volume + delta;
         if (v < 0.0f) v = 0.0f;
         if (v > 1.0f) v = 1.0f;
-        sirene_ipc_set_volume(v);
+        orpheus_ipc_set_volume(v);
         refreshStatus();
     }
 
     void refreshStatus() {
-        if (sirene_ipc_get_status(&m_status) == 0) {
+        if (orpheus_ipc_get_status(&m_status) == 0) {
             updateLabels();
         }
     }
 
     void updateLabels() {
         if (m_itemPlay) {
-            m_itemPlay->setValue(m_status.state == SIR_STATE_PLAYING ? "Playing" : "Paused");
+            m_itemPlay->setValue(m_status.state == ORP_STATE_PLAYING ? "Playing" : "Paused");
         }
         if (m_itemVol) {
             char vbuf[16];
@@ -312,27 +312,27 @@ private:
     }
 };
 
-class SireneOverlay : public tsl::Overlay {
+class OrpheusOverlay : public tsl::Overlay {
 public:
     virtual void initServices() override {
-        sirene_ipc_connect();
+        orpheus_ipc_connect();
     }
 
     virtual void exitServices() override {
-        sirene_ipc_disconnect();
+        orpheus_ipc_disconnect();
     }
 
     virtual void onShow() override {
-        sirene_ipc_connect();
+        orpheus_ipc_connect();
     }
 
     virtual std::unique_ptr<tsl::Gui> loadInitialGui() override {
-        return initially<SireneMainGui>();
+        return initially<OrpheusMainGui>();
     }
 };
 
 } /* namespace */
 
 int main(int argc, char** argv) {
-    return tsl::loop<SireneOverlay>(argc, argv);
+    return tsl::loop<OrpheusOverlay>(argc, argv);
 }

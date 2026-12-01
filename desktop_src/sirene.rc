@@ -8,12 +8,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName",      "Sir\xC3\xA8ne\0"
-      VALUE "FileDescription",  "Sir\xC3\xA8ne Music Player\0"
+      VALUE "CompanyName",      "Orpheus\0"
+      VALUE "FileDescription",  "Orpheus Music Player\0"
       VALUE "FileVersion",      "1.3.0\0"
       VALUE "InternalName",     "Sirene\0"
-      VALUE "OriginalFilename", "Sirene.exe\0"
-      VALUE "ProductName",      "Sir\xC3\xA8ne Music Player\0"
+      VALUE "OriginalFilename", "Orpheus.exe\0"
+      VALUE "ProductName",      "Orpheus Music Player\0"
       VALUE "ProductVersion",   "1.3.0\0"
     END
   END

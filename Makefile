@@ -9,14 +9,14 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
-TARGET := PureMusic
+TARGET := Orpheus
 BUILD := build
 SOURCES := src common
 INCLUDES := src deps common
 
-APP_TITLE := Sirène
+APP_TITLE := Orpheus
 APP_DESCRIPTION := Minimalist local audio player for UI & audio study
-APP_AUTHOR := Sirène
+APP_AUTHOR := Orpheus
 APP_VERSION := 1.3.0
 APP_ICON := icon.jpg
 
@@ -98,11 +98,7 @@ $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
 
 $(OUTPUT).nacp: $(OUTPUT).elf
 	@echo generating ... $(notdir $@)
-	@nacptool --create "Sirene" "Sirene" "$(APP_VERSION)" $@
-	@for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
-		printf 'Sir\303\250ne\0\0\0\0' | dd of=$@ bs=1 seek=$$((i*768)) conv=notrunc status=none; \
-		printf 'Sir\303\250ne\0\0\0\0' | dd of=$@ bs=1 seek=$$((i*768+512)) conv=notrunc status=none; \
-	done
+	@nacptool --create "Orpheus" "Orpheus" "$(APP_VERSION)" $@
 
 $(OUTPUT).elf: $(OFILES)
 

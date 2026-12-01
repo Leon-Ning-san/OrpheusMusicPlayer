@@ -1444,7 +1444,7 @@ static int http_get_utf8(const char* host, const char* path_query, char** out_bu
     int rlen = snprintf(req, sizeof(req),
         "GET %s HTTP/1.1\r\n"
         "Host: %s\r\n"
-        "User-Agent: Sirene/1.3.0 (Switch Homebrew)\r\n"
+        "User-Agent: Orpheus/1.3.0 (Switch Homebrew)\r\n"
         "Accept: application/json\r\n"
         "Accept-Encoding: identity\r\n"
         "Connection: close\r\n\r\n",
@@ -1568,7 +1568,7 @@ sw_cleanup:
     plat_utf8_to_wide(host, whost, 256);
     plat_utf8_to_wide(path_query, wpath, 2048);
 
-    HINTERNET hSes = pOpen(L"Sirene/1.3.0", 0, NULL, NULL, 0);
+    HINTERNET hSes = pOpen(L"Orpheus/1.3.0", 0, NULL, NULL, 0);
     if (!hSes) return 0;
     if (pTimeouts) pTimeouts(hSes, 3000, 4000, 4000, 5000);
     HINTERNET hCon = pConn(hSes, whost, 443, 0);
@@ -1612,7 +1612,7 @@ sw_cleanup:
         close(pfd[1]);
         char* argv[] = {
             "curl", "-fsSL", "--max-time", "6",
-            "-A", "Sirene/1.3.0",
+            "-A", "Orpheus/1.3.0",
             url, NULL
         };
         execvp("curl", argv);
@@ -2048,7 +2048,7 @@ Lyrics* lyrics_load_ex(const char* media_path, const char* title, const char* ar
         "sdmc:/music/lyrics", "sdmc:/music/Lyrics",
         "sdmc:/Music/lyrics", "sdmc:/Music/Lyrics",
         "sdmc:/MUSIC/lyrics", "sdmc:/lyrics", "sdmc:/Lyrics",
-        "sdmc:/switch/Sirene/lyrics", "sdmc:/Sirene/lyrics", "sdmc:/Siren/lyrics"
+        "sdmc:/switch/Orpheus/lyrics", "sdmc:/Orpheus/lyrics", "sdmc:/Sirene/lyrics", "sdmc:/Siren/lyrics"
     };
     const char* dir_labels[] = {
         "同目录 .lrc", "同级 lyrics/ .lrc", "同级 Lyrics/ .lrc", "同级 lrc/ .lrc",
@@ -2057,7 +2057,7 @@ Lyrics* lyrics_load_ex(const char* media_path, const char* title, const char* ar
         "music/lyrics .lrc", "music/Lyrics .lrc",
         "Music/lyrics .lrc", "Music/Lyrics .lrc",
         "MUSIC/lyrics .lrc", "sdmc:/lyrics .lrc", "sdmc:/Lyrics .lrc",
-        "switch/Sirene/lyrics .lrc", "Sirene/lyrics .lrc", "Siren/lyrics .lrc"
+        "switch/Orpheus/lyrics .lrc", "Orpheus/lyrics .lrc", "Sirene/lyrics .lrc", "Siren/lyrics .lrc"
     };
 
     for (unsigned d = 0; d < sizeof(search_dirs) / sizeof(search_dirs[0]); d++) {

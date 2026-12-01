@@ -17,7 +17,7 @@
 #include "util.h"
 #include "decode.h"
 #ifdef __SWITCH__
-#include "sirene_ipc.h"
+#include "orpheus_ipc.h"
 #endif
 
 extern const unsigned char font_ttf_start[];
@@ -429,7 +429,7 @@ static void load_settings(void) {
     cfg_join(p, sizeof(p), "settings.cfg");
     FILE* f = plat_fopen(p, "r");
 #ifdef __SWITCH__
-    if (!f) f = plat_fopen("sdmc:/Siren/settings.cfg", "r");
+    if (!f) f = plat_fopen("sdmc:/Sirene/settings.cfg", "r");
 #endif
     if (f) {
         int got = fscanf(f, "%d %d %f %d", &t, &pm, &vol, &bg_auto);
@@ -464,7 +464,7 @@ static void load_favorites(void) {
     cfg_join(p, sizeof(p), "favorites.cfg");
     FILE* f = plat_fopen(p, "r");
 #ifdef __SWITCH__
-    if (!f) f = plat_fopen("sdmc:/Siren/favorites.cfg", "r");
+    if (!f) f = plat_fopen("sdmc:/Sirene/favorites.cfg", "r");
 #endif
     if (!f) return;
     char line[640];
@@ -862,10 +862,10 @@ static void build_poster_thumbs(void) {
         if (poster_thm)  resample_cover_square(src, 320, 320, poster_thm,  THUMB_SZ,    1);
         if (poster_pod)  resample_cover_square(src, 320, 320, poster_pod,  POD_ART_SZ,  1);
     } else {
-        if (logo_img)    make_default_art(logo_img,    LOGO_SZ,     "SirenLogo");
-        if (poster_mini) make_default_art(poster_mini, MINI_ART_SZ, "SirenMini");
-        if (poster_thm)  make_default_art(poster_thm,  THUMB_SZ,    "SirenThumb");
-        if (poster_pod)  make_default_art(poster_pod,  POD_ART_SZ,  "SirenPod");
+        if (logo_img)    make_default_art(logo_img,    LOGO_SZ,     "OrpheusLogo");
+        if (poster_mini) make_default_art(poster_mini, MINI_ART_SZ, "OrpheusMini");
+        if (poster_thm)  make_default_art(poster_thm,  THUMB_SZ,    "OrpheusThumb");
+        if (poster_pod)  make_default_art(poster_pod,  POD_ART_SZ,  "OrpheusPod");
     }
 }
 
@@ -949,7 +949,7 @@ static void draw_boot_status(const char* msg) {
     canvas_clear(screen, C_BODY);
     fill_round_rect_aa(screen, LCD_X, LCD_Y, LCD_W, LCD_H, 24, C_SURFACE);
     if (font) {
-        draw_text_centered(screen, font, 28.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 - 28, C_TXT, "Sirène");
+        draw_text_centered(screen, font, 28.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 - 28, C_TXT, "Orpheus");
         draw_text_centered(screen, font, 15.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 + 16, C_TXT2, msg ? msg : "");
     }
     int cw0 = screen->w < s0 ? screen->w : s0;
@@ -998,7 +998,7 @@ static void scan_library(int notify) {
             "sdmc:/Songs", "sdmc:/Audio", "sdmc:/Playlist",
             "sdmc:/Downloads", "sdmc:/MP3", "sdmc:/FLAC",
             "sdmc:/音乐", "sdmc:/歌曲", "sdmc:/CloudMusic", "sdmc:/QQMusic",
-            "sdmc:/switch/Sirene", "sdmc:/switch/Siren", "sdmc:/switch/music"
+            "sdmc:/switch/Orpheus", "sdmc:/switch/Sirene", "sdmc:/switch/Siren", "sdmc:/switch/music"
         };
         uint64_t roots_deadline = plat_ticks_ns() + 3000000000ULL;
         int roots_budget = 800;
@@ -1593,11 +1593,11 @@ static void handle_touch_vol_panel(TouchInfo* t) {
 
 static int bg_refresh_connection(void) {
 #ifdef __SWITCH__
-    if (sirene_ipc_is_connected()) {
+    if (orpheus_ipc_is_connected()) {
         g_bg_available = 1;
         return 1;
     }
-    g_bg_available = (sirene_ipc_connect() == 0) ? 1 : 0;
+    g_bg_available = (orpheus_ipc_connect() == 0) ? 1 : 0;
     return g_bg_available;
 #else
     g_bg_available = 0;
@@ -1613,35 +1613,35 @@ static int bg_handoff_session(int allow_paused) {
     if (!allow_paused && was_paused) return 0;
 
     double pos = audio_position();
-    /* 先释放前台 audout 会话，避免与 sys-sirene 竞争音频输出 */
+    /* 先释放前台 audout 会话，避免与 sys-orpheus 竞争音频输出 */
     audio_suspend();
 
-    sirene_ipc_queue_clear();
+    orpheus_ipc_queue_clear();
     int start = 0;
-    if (ntracks > SIRENE_BG_MAX_QUEUE) {
-        start = playing_idx - (SIRENE_BG_MAX_QUEUE / 2);
+    if (ntracks > ORP_BG_MAX_QUEUE) {
+        start = playing_idx - (ORP_BG_MAX_QUEUE / 2);
         if (start < 0) start = 0;
-        if (start + SIRENE_BG_MAX_QUEUE > ntracks) start = ntracks - SIRENE_BG_MAX_QUEUE;
+        if (start + ORP_BG_MAX_QUEUE > ntracks) start = ntracks - ORP_BG_MAX_QUEUE;
     }
-    int end = start + SIRENE_BG_MAX_QUEUE;
+    int end = start + ORP_BG_MAX_QUEUE;
     if (end > ntracks) end = ntracks;
 
     int32_t bg_idx = -1;
     for (int i = start; i < end; i++) {
         if (i == playing_idx) bg_idx = (int32_t)(i - start);
-        sirene_ipc_queue_add(tracks[i].path);
+        orpheus_ipc_queue_add(tracks[i].path);
     }
 
-    sirene_ipc_set_volume(audio_volume());
-    sirene_ipc_set_mode((uint32_t)play_mode);
+    orpheus_ipc_set_volume(audio_volume());
+    orpheus_ipc_set_mode((uint32_t)play_mode);
     int ok = 0;
     if (bg_idx >= 0) {
-        ok = (sirene_ipc_queue_play_index(bg_idx, pos) == 0);
+        ok = (orpheus_ipc_queue_play_index(bg_idx, pos) == 0);
     } else {
-        ok = (sirene_ipc_play_path(tracks[playing_idx].path, pos) == 0);
+        ok = (orpheus_ipc_play_path(tracks[playing_idx].path, pos) == 0);
     }
     if (ok && was_paused) {
-        sirene_ipc_set_paused(1);
+        orpheus_ipc_set_paused(1);
     }
     if (ok) g_bg_handed_off = 1;
     return ok;
@@ -1663,9 +1663,9 @@ static void bg_takeover_from_sysmodule(int restore_device) {
         g_bg_handed_off = 0;
         return;
     }
-    SireneBgStatus st;
-    int got_status = (sirene_ipc_get_status(&st) == 0);
-    int active = got_status && (st.state == SIR_STATE_PLAYING || st.state == SIR_STATE_PAUSED) && st.path[0];
+    OrpheusBgStatus st;
+    int got_status = (orpheus_ipc_get_status(&st) == 0);
+    int active = got_status && (st.state == ORP_STATE_PLAYING || st.state == ORP_STATE_PAUSED) && st.path[0];
 
     if (!active) {
         if (restore_device) audio_resume_device();
@@ -1681,8 +1681,8 @@ static void bg_takeover_from_sysmodule(int restore_device) {
     if (st.play_mode < MODE_COUNT) play_mode = (int)st.play_mode;
     if (st.volume >= 0.0f && st.volume <= 1.0f) audio_set_volume(st.volume);
 
-    /* 先停掉 sys-sirene 并等待释放 audout，再重新打开前台音频设备 */
-    sirene_ipc_stop();
+    /* 先停掉 sys-orpheus 并等待释放 audout，再重新打开前台音频设备 */
+    orpheus_ipc_stop();
     plat_sleep_ms(60);
     if (restore_device) audio_resume_device();
     g_bg_handed_off = 0;
@@ -1698,7 +1698,7 @@ static void bg_takeover_from_sysmodule(int restore_device) {
         }
         if (audio_status() == 2) audio_seek(st.position_sec);
     }
-    if (st.state == SIR_STATE_PAUSED) {
+    if (st.state == ORP_STATE_PAUSED) {
         audio_pause();
     }
     show_toast("已从后台接管播放");
@@ -1736,7 +1736,7 @@ static void on_switch_applet_hook(AppletHookType hook, void* param) {
 static void bg_stop_remote(void) {
 #ifdef __SWITCH__
     if (bg_refresh_connection()) {
-        sirene_ipc_stop();
+        orpheus_ipc_stop();
     }
 #endif
     g_bg_handed_off = 0;
@@ -1756,7 +1756,7 @@ static void handle_touch_bg_panel(TouchInfo* t) {
     }
     if (g_bg_available && in_rc(x, y, rc_bg_stop)) {
         bg_stop_remote();
-        show_toast("已停止 sys-sirene 后台播放");
+        show_toast("已停止 sys-orpheus 后台播放");
         return;
     }
     if (in_rc(x, y, rc_bg_toggle)) {
@@ -1767,7 +1767,7 @@ static void handle_touch_bg_panel(TouchInfo* t) {
     }
     if (in_rc(x, y, rc_bg_retry)) {
         int ok = bg_refresh_connection();
-        show_toast(ok ? "已连接到 sys-sirene 后台音频插件" : "仍未检测到 sys-sirene，请确认已部署并重启");
+        show_toast(ok ? "已连接到 sys-orpheus 后台音频插件" : "仍未检测到 sys-orpheus，请确认已部署并重启");
         return;
     }
 }
@@ -2119,7 +2119,7 @@ static void draw_hardware_controls(void) {
             }
         } else {
             if (poster_pod) blit_rgb_round(screen, px + 16, py + 24, poster_pod, POD_ART_SZ, POD_ART_SZ, 18);
-            draw_text(screen, font, 18, px + 116, py + 34, C_TXT, "Sirène");
+            draw_text(screen, font, 18, px + 116, py + 34, C_TXT, "Orpheus");
             draw_text(screen, font, 13, px + 116, py + 62, C_TXT2, "A 就地播放 · X 全屏歌词");
             draw_text(screen, font, 12, px + 116, py + 88, C_TXT3, "Y 切换竖屏 · 左方向键切歌");
         }
@@ -2168,9 +2168,9 @@ static void draw_list(void) {
     char hdr_sub[64];
     snprintf(hdr_sub, sizeof(hdr_sub), "%d 首", ntracks);
 
-    const char* hdr_t = "Sirène";
-    if (view == VIEW_FAVORITE) hdr_t = "Sirène · 喜欢";
-    else if (view == VIEW_SEARCH && search_q[0]) hdr_t = "Sirène · 搜索";
+    const char* hdr_t = "Orpheus";
+    if (view == VIEW_FAVORITE) hdr_t = "Orpheus · 喜欢";
+    else if (view == VIEW_SEARCH && search_q[0]) hdr_t = "Orpheus · 搜索";
 
     draw_lcd_shell(hdr_t, portrait() ? hdr_sub : "", 0);
 
@@ -2337,8 +2337,6 @@ static void draw_list(void) {
 
         double pos = audio_position(), dur = audio_duration();
         float p = (dur > 0.0) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
-        float mamp = (!audio_paused()) ? (wave_amp_cur * 0.65f) : 0.0f;
-        if (!audio_paused() && mamp < 0.4f) mamp = 2.8f;
 
         if (desk_port) {
             draw_text_max(screen, font, 14.5f, LCD_X + 72, list_bot + 11, C_TXT, p_title, LCD_W - 210);
@@ -2353,7 +2351,7 @@ static void draw_list(void) {
 
             if (dur > 0.0) {
                 draw_m3_wavy_progress(screen, LCD_X + 22, LCD_X + LCD_W - 22, list_bot + 59, p,
-                                      wave_phase, mamp, 22.0f, 5, 4, 0, C_ACCENT, C_TRACK_BG);
+                                      0.0f, 0.0f, 22.0f, 5, 4, 0, C_ACCENT, C_TRACK_BG);
             } else {
                 fill_round_rect_aa(screen, LCD_X + 22, list_bot + 57, LCD_W - 44, 4, 2, C_TRACK_BG);
             }
@@ -2375,9 +2373,8 @@ static void draw_list(void) {
             }
         } else {
             if (dur > 0.0) {
-                float sm_amp = (!audio_paused()) ? 1.8f : 0.0f;
                 draw_m3_wavy_progress(screen, LCD_X + 70, LCD_X + LCD_W - 110, list_bot + 53, p,
-                                      wave_phase, sm_amp, 20.0f, 4, 3, 0, C_ACCENT, C_TRACK_BG);
+                                      0.0f, 0.0f, 20.0f, 4, 3, 0, C_ACCENT, C_TRACK_BG);
             }
 
             draw_text_max(screen, font, 15, LCD_X + 72, list_bot + 11, C_TXT, p_title, LCD_W - 210);
@@ -2494,10 +2491,8 @@ static void draw_lyric_or_spectrum(int x0, int x1, int ly_top, int ly_bot, int s
 
 static void draw_lcd_progress(int py, double pos, double dur) {
     float frac = (dur > 0.0) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
-    float amp = (playing_idx >= 0 && !audio_paused()) ? wave_amp_cur : (wave_amp_cur > 0.05f ? wave_amp_cur : 0.0f);
-    if (playing_idx >= 0 && !audio_paused() && amp < 0.5f) amp = 4.4f;
     draw_m3_wavy_progress(screen, ui_px0, ui_px1, py + 4, frac,
-                          wave_phase, amp, 28.0f, 7, 6, 1, C_ACCENT, C_TRACK_BG);
+                          0.0f, 0.0f, 28.0f, 6, 5, 1, C_ACCENT, C_TRACK_BG);
 
     char t1[32], t2[32];
     fmt_time(pos, t1, sizeof(t1));
@@ -2744,10 +2739,10 @@ static void draw_desktop_ui(void) {
     rc_vol_box = rc_exit_box = rc_pod_card = rc_empty_rescan = (Rect){ 0, 0, 0, 0 };
     rc_btn_vol = rc_btn_exit = (Rect){ 0, 0, 0, 0 };
 
-    // 1. 顶部 PC 应用栏（App 图标 + Sirène + 视图/目录/搜索/主题）
+    // 1. 顶部 PC 应用栏（App 图标 + Orpheus + 视图/目录/搜索/主题）
     int icon_x = 24, icon_y = 17;
     if (logo_img) blit_rgb_round(screen, icon_x, icon_y, logo_img, LOGO_SZ, LOGO_SZ, 9);
-    draw_text(screen, font, 22, 62, 20, C_TXT, "Sirène");
+    draw_text(screen, font, 22, 62, 20, C_TXT, "Orpheus");
 
     char cnt_lbl[32], all_l[32], fav_l[32], th_l[36];
     snprintf(cnt_lbl, sizeof(cnt_lbl), "%d 首", ntracks);
@@ -3009,7 +3004,7 @@ static void draw_desktop_ui(void) {
         } else {
             rc_btn_fav_p = (Rect){ 0, 0, 0, 0 };
             rc_btn_full  = (Rect){ 0, 0, 0, 0 };
-            draw_text(screen, font, 21, mx_col, cy + 28, C_TXT, "Sirène");
+            draw_text(screen, font, 21, mx_col, cy + 28, C_TXT, "Orpheus");
             draw_text_max(screen, font, 13.5f, mx_col, cy + 62, C_TXT2, "点击左侧曲目即刻开始播放", mw_col);
             draw_text_max(screen, font, 12.5f, mx_col, cy + 92, C_TXT3, "右侧区域将自动滚动显示歌词", mw_col);
         }
@@ -3048,7 +3043,7 @@ static void draw_desktop_ui(void) {
                                            in_rc(mx, my, (Rect){cx + 166, cy + csz + 24, 124, 38}));
 
         int lx0 = cx + csz + 56, lx1 = hx + hw - 44;
-        draw_text_max(screen, font, 28, lx0, hy + 34, C_TXT, playing_idx >= 0 ? p_title : "Sirène", lx1 - lx0);
+        draw_text_max(screen, font, 28, lx0, hy + 34, C_TXT, playing_idx >= 0 ? p_title : "Orpheus", lx1 - lx0);
         draw_text_max(screen, font, 16, lx0, hy + 72, C_TXT2,
                       (playing_idx >= 0 && p_artist[0]) ? p_artist : "本地音乐播放器", lx1 - lx0);
         fill_round_rect_aa(screen, lx0, hy + 104, 52, 4, 2, C_ACCENT);
@@ -3069,7 +3064,7 @@ static void draw_desktop_ui(void) {
         draw_text_max(screen, font, 12.5f, dx + 68, dy + 39, C_TXT2,
                       p_artist[0] ? p_artist : p_fmt, 214);
     } else {
-        draw_text(screen, font, 15, dx + 68, dy + 18, C_TXT, "Sirène Desktop");
+        draw_text(screen, font, 15, dx + 68, dy + 18, C_TXT, "Orpheus Desktop");
         draw_text(screen, font, 12, dx + 68, dy + 39, C_TXT3, "HiDPI 清晰横屏版");
     }
 
@@ -3107,10 +3102,8 @@ static void draw_desktop_ui(void) {
     draw_text(screen, font, 12.5f, ui_px1 + 12, dy + 30, C_TXT2, t2);
 
     float frac = (dur > 0.0) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
-    float amp = (playing_idx >= 0 && !audio_paused()) ? wave_amp_cur : (wave_amp_cur > 0.05f ? wave_amp_cur : 0.0f);
-    if (playing_idx >= 0 && !audio_paused() && amp < 0.5f) amp = 4.4f;
     draw_m3_wavy_progress(screen, ui_px0, ui_px1, dy + 37, frac,
-                          wave_phase, amp, 28.0f, 7, 6, 1, C_ACCENT, C_TRACK_BG);
+                          0.0f, 0.0f, 28.0f, 6, 5, 1, C_ACCENT, C_TRACK_BG);
 
     // 最右：鼠标直拖音量滑块 + 静音按键
     rc_desk_mute = (Rect){ 1036, dy + 19, 36, 36 };
@@ -3457,10 +3450,10 @@ static void draw_exit_confirm(void) {
     fill_round_rect_aa(screen, cx, cy, cw, ch, 26, C_SURFACE);
     stroke_round_rect_aa(screen, cx, cy, cw, ch, 26, 1, C_WHEEL_RING, 160);
 
-    draw_text_centered(screen, font, 21, cx + 20, cx + cw - 20, cy + 30, C_TXT, "退出 Sirène 播放器？");
+    draw_text_centered(screen, font, 21, cx + 20, cx + cw - 20, cy + 30, C_TXT, "退出 Orpheus 播放器？");
     if (has_bg) {
         draw_text_centered(screen, font, 14, cx + 20, cx + cw - 20, cy + 66, C_TXT2,
-                           "已检测到 sys-sirene，可交给后台继续播放并可在游戏内用浮层控制");
+                           "已检测到 sys-orpheus，可交给后台继续播放并可在游戏内用浮层控制");
 
         int bh = 44;
         int by1 = cy + 104;
@@ -3507,18 +3500,18 @@ static void draw_bg_panel(void) {
     fill_round_rect_aa(screen, cx, cy, cw, ch, 26, C_SURFACE);
     stroke_round_rect_aa(screen, cx, cy, cw, ch, 26, 1, C_WHEEL_RING, 160);
 
-    draw_text(screen, font, 21, cx + 28, cy + 24, C_TXT, "后台听歌与游戏内播放 (sys-sirene)");
+    draw_text(screen, font, 21, cx + 28, cy + 24, C_TXT, "后台听歌与游戏内播放 (sys-orpheus)");
     rc_bg_close = draw_m3_pill_fixed(cx + cw - 96, cy + 18, 70, 34, 13.5f, "关闭", 1, 0);
 
     if (g_bg_available) {
         draw_text_max(screen, font, 15.0f, cx + 28, cy + 72, C_TONAL_TXT,
-                      "状态：已连接 sys-sirene 后台音频插件（可切 HOME / 玩游戏时继续听歌）", cw - 56);
+                      "状态：已连接 sys-orpheus 后台音频插件（可切 HOME / 玩游戏时继续听歌）", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 102, C_TXT2,
                       "• 按 HOME 键切游戏或按 + 退出时，将自动把当前歌单与进度移交后台", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 128, C_TXT2,
-                      "• 游戏中呼出 Tesla 菜单 → SireneOverlay 即可随时切歌、暂停、调音量", cw - 56);
+                      "• 游戏中呼出 Tesla 菜单 → OrpheusOverlay 即可随时切歌、暂停、调音量", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 154, C_TXT2,
-                      "• 重新回到 Sirène.nro 时会自动接管当前曲目、进度并同步显示歌词", cw - 56);
+                      "• 重新回到 Orpheus.nro 时会自动接管当前曲目、进度并同步显示歌词", cw - 56);
 
         int bh = 44;
         int by1 = cy + 194;
@@ -3547,15 +3540,15 @@ static void draw_bg_panel(void) {
         rc_bg_stop = (Rect){ rx2, by2, bw, bh };
     } else {
         draw_text_max(screen, font, 15.0f, cx + 28, cy + 72, C_HEART,
-                      "状态：未检测到 sys-sirene 后台音频插件（仅 .nro 切出后会被系统挂起）", cw - 56);
+                      "状态：未检测到 sys-orpheus 后台音频插件（仅 .nro 切出后会被系统挂起）", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 106, C_TXT,
                       "启用后台听歌步骤（仅需一次）：", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 134, C_TXT2,
-                      "1. 从 GitHub Release 下载 Sirene-v1.3.0-Homebrew-Full.zip", cw - 56);
+                      "1. 从 GitHub Release 下载 Orpheus-v1.3.0-Homebrew-Full.zip", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 160, C_TXT2,
                       "2. 将压缩包内 atmosphere/ 和 switch/ 合并解压到 SD 卡根目录", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 186, C_TXT2,
-                      "3. 重启 Atmosphère（或在 Sysmodules / Ultrahand 中启用 sys-sirene）", cw - 56);
+                      "3. 重启 Atmosphère（或在 Sysmodules / Ultrahand 中启用 sys-orpheus）", cw - 56);
         draw_text_max(screen, font, 13.5f, cx + 28, cy + 212, C_TXT2,
                       "4. 之后按 HOME 切去玩游戏也会自动在后台继续听歌！", cw - 56);
 
@@ -3584,7 +3577,7 @@ static void draw_diag(void) {
     fill_round_rect_aa(screen, cx, cy, cw, ch, 28, C_SURFACE);
     stroke_round_rect_aa(screen, cx, cy, cw, ch, 28, 1, C_WHEEL_RING, 160);
 
-    draw_text(screen, font, 22, cx + 32, cy + 28, C_TONAL_TXT, "Sirène v1.3.0 系统与歌词诊断");
+    draw_text(screen, font, 22, cx + 32, cy + 28, C_TONAL_TXT, "Orpheus v1.3.0 系统与歌词诊断");
     rc_diag_close = draw_m3_pill_fixed(cx + cw - 104, cy + 22, 76, 36, 14.0f, "关闭", 1, 0);
 
     char buf[1024];
@@ -3608,8 +3601,8 @@ static void draw_diag(void) {
 
     if (!be_is_desktop()) {
         draw_text_max(screen, font, 15.0f, cx + 32, yy + 70, C_TXT2,
-                      g_bg_available ? "后台播放插件 (sys-sirene)：已连接，可切后台听歌"
-                                     : "后台播放插件 (sys-sirene)：未检测到（安装后支持后台听歌）",
+                      g_bg_available ? "后台播放插件 (sys-orpheus)：已连接，可切后台听歌"
+                                     : "后台播放插件 (sys-orpheus)：未检测到（安装后支持后台听歌）",
                       cw - 64);
     }
 
@@ -3893,12 +3886,12 @@ int main(int argc, char** argv) {
                 show_toast(bg_auto_handoff ? "自动后台接力：已开启" : "自动后台接力：已关闭");
             } else if (g_bg_available && (down & BTN_X)) {
                 bg_stop_remote();
-                show_toast("已停止 sys-sirene 后台播放");
+                show_toast("已停止 sys-orpheus 后台播放");
             } else if (down & BTN_A) {
                 if (g_bg_available && playing_idx >= 0) bg_handoff_and_exit();
                 else if (!g_bg_available) {
                     int ok = bg_refresh_connection();
-                    show_toast(ok ? "已连接到 sys-sirene 后台音频插件" : "仍未检测到 sys-sirene，请确认已部署并重启");
+                    show_toast(ok ? "已连接到 sys-orpheus 后台音频插件" : "仍未检测到 sys-orpheus，请确认已部署并重启");
                 }
             }
             handle_touch_bg_panel(&touch_now);
@@ -4080,7 +4073,7 @@ int main(int argc, char** argv) {
     audio_exit();
 #ifdef __SWITCH__
     appletUnhook(&g_applet_hook);
-    sirene_ipc_disconnect();
+    orpheus_ipc_disconnect();
 #endif
     be_exit();
     if (font) font_free(font);

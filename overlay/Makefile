@@ -9,11 +9,11 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
-APP_TITLE   := Sirène Overlay
-APP_AUTHOR  := Sirène
+APP_TITLE   := Orpheus Overlay
+APP_AUTHOR  := Orpheus
 APP_VERSION := 1.3.0
 
-TARGET   := SireneOverlay
+TARGET   := OrpheusOverlay
 BUILD    := build
 SOURCES  := source ../common
 INCLUDES := source ../common libs/libtesla/include
@@ -38,7 +38,7 @@ export TOPDIR  := $(CURDIR)
 export VPATH   := $(CURDIR)/source:$(CURDIR)/../common
 export DEPSDIR := $(CURDIR)/$(BUILD)
 
-CFILES   := sirene_ipc_client.c
+CFILES   := orpheus_ipc_client.c
 CPPFILES := main.cpp
 
 export LD      := $(CXX)

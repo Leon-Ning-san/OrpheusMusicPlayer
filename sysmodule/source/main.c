@@ -8,7 +8,7 @@
 
 #include <switch.h>
 
-#include "sirene_ipc.h"
+#include "orpheus_ipc.h"
 #include "decode.h"
 #include "util.h"
 
@@ -110,7 +110,7 @@ void __appExit(void) {
 /* ==================== 后台队列与播放状态 ==================== */
 
 static char     g_queue_pool[QUEUE_POOL_SIZE];
-static uint32_t g_queue_off[SIRENE_BG_MAX_QUEUE];
+static uint32_t g_queue_off[ORP_BG_MAX_QUEUE];
 static uint32_t g_queue_pool_used = 0;
 static uint32_t g_queue_count     = 0;
 static int32_t  g_queue_index     = -1;
@@ -120,16 +120,16 @@ static alignas(0x1000) u8 g_audio_stack[0x5000];
 static Mutex    g_state_mtx;
 static volatile int g_running = 1;
 
-static uint32_t g_state       = SIR_STATE_IDLE;
-static uint32_t g_play_mode   = SIR_MODE_LOOP_ALL;
+static uint32_t g_state       = ORP_STATE_IDLE;
+static uint32_t g_play_mode   = ORP_MODE_LOOP_ALL;
 static float    g_volume      = 0.85f;
 static double   g_pos_sec     = 0.0;
 static double   g_dur_sec     = 0.0;
 static uint32_t g_src_rate    = OUT_RATE;
 static uint32_t g_src_ch      = 2;
-static char     g_cur_path[SIRENE_BG_MAX_PATH];
-static char     g_cur_title[SIRENE_BG_MAX_TITLE];
-static char     g_cur_artist[SIRENE_BG_MAX_ARTIST];
+static char     g_cur_path[ORP_BG_MAX_PATH];
+static char     g_cur_title[ORP_BG_MAX_TITLE];
+static char     g_cur_artist[ORP_BG_MAX_ARTIST];
 
 /* 音频线程命令槽 */
 enum {
@@ -142,7 +142,7 @@ enum {
 static uint32_t g_act_seq     = 0;
 static uint32_t g_act_done    = 0;
 static int      g_act_kind    = BG_ACT_NONE;
-static char     g_act_path[SIRENE_BG_MAX_PATH];
+static char     g_act_path[ORP_BG_MAX_PATH];
 static double   g_act_sec     = 0.0;
 static volatile int g_paused  = 0;
 static uint32_t g_rng         = 0x2468ACE1u;
@@ -189,9 +189,9 @@ static void queue_clear_locked(void) {
 }
 
 static void queue_add_locked(const char* path) {
-    if (!path || !path[0] || g_queue_count >= SIRENE_BG_MAX_QUEUE) return;
+    if (!path || !path[0] || g_queue_count >= ORP_BG_MAX_QUEUE) return;
     size_t len = strlen(path);
-    if (len == 0 || len >= SIRENE_BG_MAX_PATH) return;
+    if (len == 0 || len >= ORP_BG_MAX_PATH) return;
     if (g_queue_pool_used + (uint32_t)len + 1u > QUEUE_POOL_SIZE) return;
     g_queue_off[g_queue_count] = g_queue_pool_used;
     memcpy(g_queue_pool + g_queue_pool_used, path, len + 1u);
@@ -200,13 +200,13 @@ static void queue_add_locked(const char* path) {
 }
 
 static void scan_dir_recursive_locked(const char* dir_path, int depth) {
-    if (depth > 4 || g_queue_count >= SIRENE_BG_MAX_QUEUE) return;
+    if (depth > 4 || g_queue_count >= ORP_BG_MAX_QUEUE) return;
     DIR* d = opendir(dir_path);
     if (!d) return;
     struct dirent* ent;
-    while ((ent = readdir(d)) != NULL && g_queue_count < SIRENE_BG_MAX_QUEUE) {
+    while ((ent = readdir(d)) != NULL && g_queue_count < ORP_BG_MAX_QUEUE) {
         if (ent->d_name[0] == '.') continue;
-        char full[SIRENE_BG_MAX_PATH];
+        char full[ORP_BG_MAX_PATH];
         int n = snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
         if (n <= 0 || n >= (int)sizeof(full)) continue;
         struct stat st;
@@ -239,22 +239,23 @@ static uint32_t scan_library_locked(void) {
         "sdmc:/CloudMusic",
         "sdmc:/QQMusic",
         "sdmc:/switch/music",
+        "sdmc:/switch/Orpheus",
         "sdmc:/switch/Sirene",
         "sdmc:/switch/Siren"
     };
     for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
         scan_dir_recursive_locked(roots[i], 0);
-        if (g_queue_count >= SIRENE_BG_MAX_QUEUE) break;
+        if (g_queue_count >= ORP_BG_MAX_QUEUE) break;
     }
     return g_queue_count;
 }
 
 static int32_t pick_next_index_locked(int manual) {
     if (g_queue_count == 0) return -1;
-    if (!manual && g_play_mode == SIR_MODE_LOOP_ONE && g_queue_index >= 0) {
+    if (!manual && g_play_mode == ORP_MODE_LOOP_ONE && g_queue_index >= 0) {
         return g_queue_index;
     }
-    if (g_play_mode == SIR_MODE_SHUFFLE && g_queue_count > 1) {
+    if (g_play_mode == ORP_MODE_SHUFFLE && g_queue_count > 1) {
         int32_t nxt = (int32_t)(bg_rand() % g_queue_count);
         if (nxt == g_queue_index) nxt = (nxt + 1) % (int32_t)g_queue_count;
         return nxt;
@@ -276,7 +277,7 @@ static void request_play_locked(const char* path, double start_sec, int32_t qidx
     g_act_sec = start_sec > 0.0 ? start_sec : 0.0;
     g_act_kind = BG_ACT_PLAY;
     g_paused = 0;
-    g_state = SIR_STATE_OPENING;
+    g_state = ORP_STATE_OPENING;
     snprintf(g_cur_path, sizeof(g_cur_path), "%s", path);
     extract_title(path, g_cur_title, sizeof(g_cur_title));
     g_cur_artist[0] = '\0';
@@ -288,7 +289,7 @@ static void request_play_locked(const char* path, double start_sec, int32_t qidx
 static void request_stop_locked(void) {
     g_act_kind = BG_ACT_STOP;
     g_paused = 0;
-    g_state = SIR_STATE_IDLE;
+    g_state = ORP_STATE_IDLE;
     g_pos_sec = 0.0;
     g_dur_sec = 0.0;
     g_cur_path[0] = '\0';
@@ -298,7 +299,7 @@ static void request_stop_locked(void) {
 }
 
 static void request_seek_locked(double sec) {
-    if (g_state != SIR_STATE_PLAYING && g_state != SIR_STATE_PAUSED) return;
+    if (g_state != ORP_STATE_PLAYING && g_state != ORP_STATE_PAUSED) return;
     if (sec < 0.0) sec = 0.0;
     if (g_dur_sec > 0.5 && sec > g_dur_sec - 0.25) sec = g_dur_sec - 0.25;
     g_act_sec = sec;
@@ -390,7 +391,7 @@ static void audio_thread_fn(void* arg) {
     while (g_running) {
         /* 1. 处理控制命令 */
         int act_kind = BG_ACT_NONE;
-        char path_copy[SIRENE_BG_MAX_PATH];
+        char path_copy[ORP_BG_MAX_PATH];
         double sec_copy = 0.0;
         uint32_t seq_now = 0;
 
@@ -449,14 +450,14 @@ static void audio_thread_fn(void* arg) {
                         g_src_ch   = dec.channels;
                         g_dur_sec  = dur;
                         g_pos_sec  = base_sec;
-                        g_state    = g_paused ? SIR_STATE_PAUSED : SIR_STATE_PLAYING;
+                        g_state    = g_paused ? ORP_STATE_PAUSED : ORP_STATE_PLAYING;
                         g_act_done = seq_now;
                         mutexUnlock(&g_state_mtx);
                     } else {
                         dec_close(&dec);
                         active = 0;
                         mutexLock(&g_state_mtx);
-                        g_state    = SIR_STATE_ERROR;
+                        g_state    = ORP_STATE_ERROR;
                         g_act_done = seq_now;
                         mutexUnlock(&g_state_mtx);
                     }
@@ -464,7 +465,7 @@ static void audio_thread_fn(void* arg) {
                     dec_close(&dec);
                     active = 0;
                     mutexLock(&g_state_mtx);
-                    g_state    = SIR_STATE_ERROR;
+                    g_state    = ORP_STATE_ERROR;
                     g_dur_sec  = 0.0;
                     g_act_done = seq_now;
                     mutexUnlock(&g_state_mtx);
@@ -618,7 +619,7 @@ static void audio_thread_fn(void* arg) {
                 if (nxt >= 0 && nxt < (int32_t)g_queue_count) {
                     request_play_locked(queue_path_at_locked((uint32_t)nxt), 0.0, nxt);
                 } else {
-                    g_state = SIR_STATE_IDLE;
+                    g_state = ORP_STATE_IDLE;
                     stop_audout_if_running();
                 }
             }
@@ -688,20 +689,20 @@ static int handle_ipc_message(void) {
     size_t out_buf_sz  = (r.meta.num_recv_buffers > 0) ? hipcGetBufferSize(&r.data.recv_buffers[0]) : 0;
 
     switch (in_hdr->command_id) {
-        case SIR_CMD_GET_API_VERSION: {
-            u32 ver = SIRENE_IPC_API_VERSION;
+        case ORP_CMD_GET_API_VERSION: {
+            u32 ver = ORP_IPC_API_VERSION;
             write_cmif_reply(0, &ver, sizeof(ver));
             break;
         }
-        case SIR_CMD_GET_STATUS: {
-            if (!out_buf || out_buf_sz < sizeof(SireneBgStatus)) {
+        case ORP_CMD_GET_STATUS: {
+            if (!out_buf || out_buf_sz < sizeof(OrpheusBgStatus)) {
                 write_cmif_reply(MAKERESULT(Module_Libnx, LibnxError_BadInput), NULL, 0);
                 break;
             }
-            SireneBgStatus st;
+            OrpheusBgStatus st;
             memset(&st, 0, sizeof(st));
             mutexLock(&g_state_mtx);
-            st.magic        = SIRENE_BG_STATUS_MAGIC;
+            st.magic        = ORP_BG_STATUS_MAGIC;
             st.state        = g_state;
             st.play_mode    = g_play_mode;
             st.queue_index  = g_queue_index;
@@ -719,14 +720,14 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_PLAY_PATH: {
+        case ORP_CMD_PLAY_PATH: {
             if (!in_buf || in_buf_sz == 0) {
                 write_cmif_reply(MAKERESULT(Module_Libnx, LibnxError_BadInput), NULL, 0);
                 break;
             }
             double start_sec = 0.0;
             memcpy(&start_sec, in_raw, sizeof(double));
-            char path[SIRENE_BG_MAX_PATH];
+            char path[ORP_BG_MAX_PATH];
             size_t copy_n = in_buf_sz < sizeof(path) - 1 ? in_buf_sz : sizeof(path) - 1;
             memcpy(path, in_buf, copy_n);
             path[copy_n] = '\0';
@@ -740,14 +741,14 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_SET_PAUSED: {
+        case ORP_CMD_SET_PAUSED: {
             u32 mode = 0;
             memcpy(&mode, in_raw, sizeof(u32));
             mutexLock(&g_state_mtx);
-            if (g_state == SIR_STATE_PLAYING || g_state == SIR_STATE_PAUSED) {
+            if (g_state == ORP_STATE_PLAYING || g_state == ORP_STATE_PAUSED) {
                 if (mode == 2) g_paused = !g_paused;
                 else g_paused = (mode != 0) ? 1 : 0;
-                g_state = g_paused ? SIR_STATE_PAUSED : SIR_STATE_PLAYING;
+                g_state = g_paused ? ORP_STATE_PAUSED : ORP_STATE_PLAYING;
             } else if (mode != 1) {
                 if (g_queue_count == 0) scan_library_locked();
                 if (g_queue_count > 0) {
@@ -759,14 +760,14 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_STOP: {
+        case ORP_CMD_STOP: {
             mutexLock(&g_state_mtx);
             request_stop_locked();
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_NEXT: {
+        case ORP_CMD_NEXT: {
             mutexLock(&g_state_mtx);
             if (g_queue_count == 0) scan_library_locked();
             int32_t nxt = pick_next_index_locked(1);
@@ -777,7 +778,7 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_PREV: {
+        case ORP_CMD_PREV: {
             mutexLock(&g_state_mtx);
             if (g_queue_count == 0) scan_library_locked();
             int32_t prv = pick_prev_index_locked();
@@ -788,7 +789,7 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_SEEK: {
+        case ORP_CMD_SEEK: {
             double sec = 0.0;
             memcpy(&sec, in_raw, sizeof(double));
             mutexLock(&g_state_mtx);
@@ -797,7 +798,7 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_SET_VOLUME: {
+        case ORP_CMD_SET_VOLUME: {
             float vol = 0.85f;
             memcpy(&vol, in_raw, sizeof(float));
             if (vol < 0.0f) vol = 0.0f;
@@ -808,29 +809,29 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_SET_MODE: {
+        case ORP_CMD_SET_MODE: {
             u32 mode = 0;
             memcpy(&mode, in_raw, sizeof(u32));
-            if (mode >= SIR_MODE_COUNT) mode = SIR_MODE_LOOP_ALL;
+            if (mode >= ORP_MODE_COUNT) mode = ORP_MODE_LOOP_ALL;
             mutexLock(&g_state_mtx);
             g_play_mode = mode;
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_QUEUE_CLEAR: {
+        case ORP_CMD_QUEUE_CLEAR: {
             mutexLock(&g_state_mtx);
             queue_clear_locked();
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_QUEUE_ADD: {
+        case ORP_CMD_QUEUE_ADD: {
             if (!in_buf || in_buf_sz == 0) {
                 write_cmif_reply(MAKERESULT(Module_Libnx, LibnxError_BadInput), NULL, 0);
                 break;
             }
-            char path[SIRENE_BG_MAX_PATH];
+            char path[ORP_BG_MAX_PATH];
             size_t copy_n = in_buf_sz < sizeof(path) - 1 ? in_buf_sz : sizeof(path) - 1;
             memcpy(path, in_buf, copy_n);
             path[copy_n] = '\0';
@@ -840,8 +841,8 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_QUEUE_PLAY_INDEX: {
-            SireneBgPlayIndexArgs args;
+        case ORP_CMD_QUEUE_PLAY_INDEX: {
+            OrpheusBgPlayIndexArgs args;
             memcpy(&args, in_raw, sizeof(args));
             mutexLock(&g_state_mtx);
             if (args.index >= 0 && args.index < (int32_t)g_queue_count) {
@@ -851,21 +852,21 @@ static int handle_ipc_message(void) {
             write_cmif_reply(0, NULL, 0);
             break;
         }
-        case SIR_CMD_SCAN_LIBRARY: {
+        case ORP_CMD_SCAN_LIBRARY: {
             mutexLock(&g_state_mtx);
             u32 cnt = scan_library_locked();
             mutexUnlock(&g_state_mtx);
             write_cmif_reply(0, &cnt, sizeof(cnt));
             break;
         }
-        case SIR_CMD_GET_QUEUE_ITEM: {
+        case ORP_CMD_GET_QUEUE_ITEM: {
             u32 idx = 0;
             memcpy(&idx, in_raw, sizeof(u32));
-            if (!out_buf || out_buf_sz < sizeof(SireneBgQueueItem)) {
+            if (!out_buf || out_buf_sz < sizeof(OrpheusBgQueueItem)) {
                 write_cmif_reply(MAKERESULT(Module_Libnx, LibnxError_BadInput), NULL, 0);
                 break;
             }
-            SireneBgQueueItem item;
+            OrpheusBgQueueItem item;
             memset(&item, 0, sizeof(item));
             mutexLock(&g_state_mtx);
             if (idx < g_queue_count) {
@@ -904,9 +905,9 @@ static void poll_pm_and_gpio(void) {
                 pm_state == PscPmState_ReadySleepCritical ||
                 pm_state == PscPmState_ReadyShutdown) {
                 mutexLock(&g_state_mtx);
-                if (g_state == SIR_STATE_PLAYING && !g_paused) {
+                if (g_state == ORP_STATE_PLAYING && !g_paused) {
                     g_paused = 1;
-                    g_state = SIR_STATE_PAUSED;
+                    g_state = ORP_STATE_PAUSED;
                 }
                 mutexUnlock(&g_state_mtx);
                 for (int w = 0; w < 10 && __atomic_load_n(&g_aud_started, __ATOMIC_ACQUIRE); w++) {
@@ -925,9 +926,9 @@ static void poll_pm_and_gpio(void) {
             if (R_SUCCEEDED(gpioPadGetValue(&g_hp_pad, &cur_hp))) {
                 if (g_prev_hp == GpioValue_Low && cur_hp == GpioValue_High) {
                     mutexLock(&g_state_mtx);
-                    if (g_state == SIR_STATE_PLAYING && !g_paused) {
+                    if (g_state == ORP_STATE_PLAYING && !g_paused) {
                         g_paused = 1;
-                        g_state = SIR_STATE_PAUSED;
+                        g_state = ORP_STATE_PAUSED;
                     }
                     mutexUnlock(&g_state_mtx);
                 }
@@ -948,7 +949,7 @@ int main(int argc, char* argv[]) {
     g_last_gpio_tick = armGetSystemTick();
 
     Handle port = INVALID_HANDLE;
-    Result rc = smRegisterService(&port, smEncodeName(SIRENE_IPC_SERVICE_NAME), false, MAX_SESSIONS);
+    Result rc = smRegisterService(&port, smEncodeName(ORP_IPC_SERVICE_NAME), false, MAX_SESSIONS);
     if (R_FAILED(rc)) {
         return 0;
     }
@@ -956,7 +957,7 @@ int main(int argc, char* argv[]) {
     Thread audio_thread;
     rc = threadCreate(&audio_thread, audio_thread_fn, NULL, g_audio_stack, sizeof(g_audio_stack), 0x2C, -2);
     if (R_FAILED(rc)) {
-        smUnregisterService(smEncodeName(SIRENE_IPC_SERVICE_NAME));
+        smUnregisterService(smEncodeName(ORP_IPC_SERVICE_NAME));
         svcCloseHandle(port);
         return 0;
     }
@@ -1008,7 +1009,7 @@ int main(int argc, char* argv[]) {
     }
 
     for (s32 i = 1; i < handle_count; i++) svcCloseHandle(handles[i]);
-    smUnregisterService(smEncodeName(SIRENE_IPC_SERVICE_NAME));
+    smUnregisterService(smEncodeName(ORP_IPC_SERVICE_NAME));
     svcCloseHandle(port);
     threadWaitForExit(&audio_thread);
     threadClose(&audio_thread);

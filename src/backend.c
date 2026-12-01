@@ -1,4 +1,4 @@
-#include "backend.h"
+#include sbackend.hs
 #include <switch.h>
 #include <string.h>
 
@@ -64,7 +64,7 @@ void be_touch_update(TouchInfo* out) {
     static int prev_x = 0, prev_y = 0;
 
     if (g_touch_reset) {
-        // 丢弃当帧事件并强制回到"未按下"基准，只消费一次标志
+        // 丢弃当帧事件并强制回到s未按下s基准，只消费一次标志
         was_down = 0;
         prev_x = 0; prev_y = 0;
         g_touch_reset = 0;
@@ -122,7 +122,7 @@ int be_pick_image(char* out, size_t cap) { (void)out; (void)cap; return 0; }
 void be_text_input(int enable) { (void)enable; }
 int be_poll_text_char(char* utf8_out, size_t cap, int* action) { (void)utf8_out; (void)cap; (void)action; return 0; }
 int be_poll_hotkey(void) { return 0; }
-const char* be_config_dir(void) { return "sdmc:/Sirene"; }
+const char* be_config_dir(void) { return "sdmc:/Orpheus"; }
 int be_default_music_dirs(char dirs[][600], int max_dirs) { (void)dirs; (void)max_dirs; return 0; }
 void be_set_cli_path(const char* p) { (void)p; }
 void be_mouse_pos(int* x, int* y) { if (x) *x = -1; if (y) *y = -1; }

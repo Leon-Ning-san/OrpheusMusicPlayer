@@ -1,5 +1,5 @@
 {
-	"name":	"sys-sirene",
+	"name":	"sys-orpheus",
 	"version":	0,
 	"program_id":	"0x4200000000051234",
 	"program_id_range_min":	"0x4200000000051234",
@@ -22,7 +22,7 @@
 		"permissions":	"0xffffffffffffffff"
 	},
 	"service_access":	["*"],
-	"service_host":	["sir:bg"],
+	"service_host":	["orp:bg"],
 	"kernel_capabilities":	[{
 			"type":	"kernel_flags",
 			"value":	{

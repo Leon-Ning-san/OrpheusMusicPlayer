@@ -880,84 +880,13 @@ void draw_m3_wavy_progress_px(Canvas* c, int x0, int x1, int mid_y, float frac,
                            x1 - track_start, track_thick, track_thick / 2, col_track);
     }
 
-    // 2. 已播放段 Material You 粗波浪进度带（法向等距抗锯齿 + 两端柔和收敛圆头）
+    // 2. 已播放段直尺圆角进度条（统一简洁直线样式）
     if (wave_end > x0) {
-        if (wave_amp < 0.35f) {
-            fill_round_rect_aa_px(c, x0, mid_y - wave_thick / 2,
-                               wave_end - x0 + 1, wave_thick, wave_thick / 2, col_active);
-        } else {
-            float r = (float)wave_thick * 0.5f;
-            float freq = (wave_period > 2.0f) ? (6.2831853f / wave_period) : 0.22f;
-            int cx0, cy0, cx1, cy1;
-            canvas_clip_bounds(c, &cx0, &cy0, &cx1, &cy1);
-
-            int pad = (int)ceilf(r) + 1;
-            int xmin = x0 - pad;
-            int xmax = wave_end + pad;
-            if (xmin < cx0) xmin = cx0;
-            if (xmax >= cx1) xmax = cx1 - 1;
-
-            int ymin = mid_y - (int)ceilf(wave_amp + r) - 2;
-            int ymax = mid_y + (int)ceilf(wave_amp + r) + 2;
-            if (ymin < cy0) ymin = cy0;
-            if (ymax >= cy1) ymax = cy1 - 1;
-
-            uint32_t opaque = col_active | 0xFF000000u;
-            for (int x = xmin; x <= xmax; x++) {
-                float yc = (float)mid_y;
-                float inv_n = 1.0f;
-                if (x >= x0 && x <= wave_end) {
-                    float d_left = (float)(x - x0);
-                    float d_right = (float)(wave_end - x);
-                    float edge = d_left < d_right ? d_left : d_right;
-                    float env = edge / 7.0f;
-                    float env_d = 0.0f;
-                    if (env >= 1.0f) {
-                        env = 1.0f;
-                    } else if (env <= 0.0f) {
-                        env = 0.0f;
-                    } else {
-                        float t = env;
-                        env = t * t * (3.0f - 2.0f * t);
-                        env_d = 6.0f * t * (1.0f - t) / 7.0f * (d_left < d_right ? 1.0f : -1.0f);
-                    }
-                    float ang = d_left * freq - phase;
-                    float s = sinf(ang);
-                    float cs = cosf(ang);
-                    yc = (float)mid_y + wave_amp * env * s;
-                    float dy_dx = wave_amp * (env * freq * cs + env_d * s);
-                    inv_n = sqrtf(1.0f + dy_dx * dy_dx);
-                }
-
-                float ry = (r + 0.7f) * inv_n;
-                int ylo = (int)floorf(yc - ry);
-                int yhi = (int)ceilf(yc + ry);
-                if (ylo < ymin) ylo = ymin;
-                if (yhi > ymax) yhi = ymax;
-
-                for (int y = ylo; y <= yhi; y++) {
-                    float dist;
-                    if (x < x0) {
-                        float dx = (float)x - (float)x0;
-                        float dy = (float)y + 0.5f - (float)mid_y;
-                        dist = sqrtf(dx * dx + dy * dy);
-                    } else if (x > wave_end) {
-                        float dx = (float)x - (float)wave_end;
-                        float dy = (float)y + 0.5f - (float)mid_y;
-                        dist = sqrtf(dx * dx + dy * dy);
-                    } else {
-                        dist = fabsf((float)y + 0.5f - yc) / inv_n;
-                    }
-                    float cov = r + 0.55f - dist;
-                    if (cov <= 0.0f) continue;
-                    if (cov >= 1.0f) {
-                        c->px[(size_t)y * c->w + x] = opaque;
-                    } else {
-                        px_blend(c, x, y, col_active, (uint8_t)(cov * 255.0f + 0.5f));
-                    }
-                }
-            }
-        }
+        (void)phase;
+        (void)wave_amp;
+        (void)wave_period;
+        fill_round_rect_aa_px(c, x0, mid_y - wave_thick / 2,
+                              wave_end - x0 + 1, wave_thick, wave_thick / 2, col_active);
     }
 
     // 3. Material You 竖向圆角胶囊游标滑块

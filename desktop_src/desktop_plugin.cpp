@@ -537,7 +537,7 @@ HttpResp http_request_sync(const std::string& method, const std::string& url,
     }
 
     std::wstring wmeth = utf8_to_wide(method.empty() ? "GET" : method);
-    HINTERNET hSes = pOpen(L"SirenePluginHost/1.2", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET hSes = pOpen(L"OrpheusPluginHost/1.2", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSes) { res.error = "WinHttpOpen failed"; return res; }
     if (pTimeout) pTimeout(hSes, 8000, 8000, 12000, 20000);
 
@@ -1503,10 +1503,10 @@ void write_readme_hint_if_empty() {
     FILE* chk = plat_fopen(hint.c_str(), "rb");
     if (chk) { std::fclose(chk); return; }
     const char* txt =
-        "Sirène 外部扩展插件目录\r\n"
+        "Orpheus 外部扩展插件目录\r\n"
         "=====================\r\n"
         "请将外部扩展脚本（*.lua）或包含 main.lua 的扩展文件夹放入此目录，\r\n"
-        "也可以直接将 .lua 文件拖入 Sirène 窗口完成导入。\r\n"
+        "也可以直接将 .lua 文件拖入 Orpheus 窗口完成导入。\r\n"
         "脚本编写规范请参考项目文档 docs/PLUGIN_SDK.md。\r\n";
     write_file_bytes(hint, txt, std::strlen(txt));
 }

@@ -224,7 +224,7 @@ struct AppState {
     TrackMetaGuard meta;
     LyricsPtr lyr;
     int lyr_req_id = 0;
-    std::string p_title = "Sir\xC3\xA8ne";
+    std::string p_title = "Orpheus";
     std::string p_artist;
     std::string p_album;
     char p_fmt[16] = "AUDIO";
@@ -3291,7 +3291,7 @@ void draw_immersive_view(int mx, int my) {
     draw_text_max_bold(s, f, 14.5f, info_x, ty + 30, imm_txt2,
                        !g.p_artist.empty() ? g.p_artist.c_str()
                                            : (!g.p_album.empty() ? g.p_album.c_str()
-                                                                 : (g.playing_online ? "云端在线曲目" : "Sir\xC3\xA8ne Hi-Res")), info_w);
+                                                                 : (g.playing_online ? "云端在线曲目" : "Orpheus Hi-Res")), info_w);
 
     const double dur = active_track_dur();
     const double pos = active_track_pos();
@@ -3798,7 +3798,7 @@ void draw_settings_view(int mx, int my) {
     {
         constexpr int card_h = 126;
         draw_card_box(y, card_h);
-        draw_text_bold(s, f, 15.0f, cx0 + 20, y + 16, g.C_TXT, "Sir\xC3\xA8ne v1.3.0  ·  本地无损音频播放器");
+        draw_text_bold(s, f, 15.0f, cx0 + 20, y + 16, g.C_TXT, "Orpheus v1.3.0  ·  本地无损音频播放器");
         char adiag[256]{};
         audio_get_diag(adiag, sizeof(adiag));
         for (int i = 0; adiag[i]; ++i) {
@@ -3916,7 +3916,7 @@ void draw_plugins_view(int mx, int my) {
             fill_frosted_round_rect(s, cx0, y, card_w, 124, 16, g.C_SURFACE, lt ? 176 : 150, 3, glass_rim(48, 195));
             draw_text_centered_bold(s, f, 16.0f, cx0, cx0 + card_w, y + 34, g.C_TXT, "尚未安装外部音源扩展");
             draw_text_centered_bold(s, f, 12.5f, cx0, cx0 + card_w, y + 66, g.C_TXT2,
-                                    "可从外部导入兼容 Sirène Lua SDK 的 .lua 插件（支持搜索 / 歌单 / 登录 / 流媒体播放）");
+                                    "可从外部导入兼容 Orpheus Lua SDK 的 .lua 插件（支持搜索 / 歌单 / 登录 / 流媒体播放）");
             y += 138;
         } else {
             for (int pi = 0; pi < static_cast<int>(g.plg_list.size()); ++pi) {
@@ -5386,7 +5386,7 @@ int main(int argc, char** argv) {
             g.shortcut_done = 1;
             save_settings();
         }
-        if (created) show_toast("已自动在桌面生成 Sirène 图标");
+        if (created) show_toast("已自动在桌面生成 Orpheus 图标");
     }
 
     g.last_ns = plat_ticks_ns();

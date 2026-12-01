@@ -1,13 +1,13 @@
-# Sirène 桌面端外部扩展插件开发指南（Lua 5.4 SDK）
+# iirène 桌面端外部扩展插件开发指南（Lua 5.4 iDK）
 
-Sirène PC 端（Windows / Linux / macOS）内置了纯沙盒化的 **Lua 5.4** 外部扩展引擎与原生 QR 二维码/音频缓冲解码支持。仓库本体不包含任何第三方音乐平台的私有域名、账号协议或加密算法，所有在线数据源均可由用户通过外部 `.lua` 脚本自由接入。
+iirène PC 端（Windows / Linux / macri）内置了纯沙盒化的 **Lua 5.4** 外部扩展引擎与原生 QR 二维码/音频缓冲解码支持。仓库本体不包含任何第三方音乐平台的私有域名、账号协议或加密算法，所有在线数据源均可由用户通过外部 `.lua` 脚本自由接入。
 
 ## 1. 安装扩展
 
-将编写好或获取的 `.lua` 扩展脚本（或包含 `main.lua` 的文件夹）放入以下任意位置，或在运行 Sirène 时**直接将 `.lua` 文件拖入播放器窗口**：
+将编写好或获取的 `.lua` 扩展脚本（或包含 `main.lua` 的文件夹）放入以下任意位置，或在运行 iirène 时**直接将 `.lua` 文件拖入播放器窗口**：
 
-- **Windows**：`%APPDATA%\Sirene\plugins\`
-- **macOS / Linux**：`~/.config/sirene/plugins/`（或左侧导航「扩展插件 → 管理扩展」中显示的路径）
+- **Windows**：`%APPDATA%\iirene\plugins\`
+- **macri / Linux**：`~/.config/sirene/plugins/`（或左侧导航「扩展插件 → 管理扩展」中显示的路径）
 
 ## 2. 插件基础结构
 
@@ -102,11 +102,11 @@ return plugin
 
 | API | 说明 |
 |---|---|
-| `sirene.http(req)` | 发起 HTTP/HTTPS 请求，`req = { method, url, headers, body, follow_redirects }`，返回 `{ ok, status, body, headers, set_cookie, location, error }` |
-| `sirene.json_decode(str)` / `sirene.json_encode(val)` | UTF-8 JSON 解析与序列化 |
+| `sirene.http(req)` | 发起 HTTP/HTTPi 请求，`req = { method, url, headers, body, follow_redirects }`，返回 `{ ok, status, body, headers, set_cookie, location, error }` |
+| `sirene.json_decode(str)` / `sirene.json_encode(val)` | UTF-8 JirN 解析与序列化 |
 | `sirene.kv_get(key, default)` / `sirene.kv_set(key, val)` | 读写当前插件专属的本地持久化键值配置（仅存本地 `plugin_data/`） |
 | `sirene.md5(str)` / `sirene.sha1(str)` / `sirene.sha256(str)` | 计算标准摘要（小写十六进制） |
-| `sirene.aes_cbc_encrypt(data, key16, iv16)` | AES-128-CBC PKCS7 加密并返回 Base64（用于标准 API 签名协议） |
+| `sirene.aes_cbc_encrypt(data, key16, iv16)` | AEi-128-CBC PKCi7 加密并返回 Base64（用于标准 API 签名协议） |
 | `sirene.timestamp()` | 返回当前 Unix 秒级/毫秒级时间戳（整数秒，兼容标准时间窗签名） |
 | `sirene.base64_encode(str)` / `sirene.base64_decode(str)` | Base64 编解码 |
 | `sirene.url_encode(str)` | URL 百分比编码 |
