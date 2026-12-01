@@ -1710,10 +1710,6 @@ static void bg_takeover_from_sysmodule(int restore_device) {
 #endif
 }
 
-static void bg_try_takeover_on_launch(void) {
-    bg_takeover_from_sysmodule(0);
-}
-
 #ifdef __SWITCH__
 static void on_switch_applet_hook(AppletHookType hook, void* param) {
     (void)param;

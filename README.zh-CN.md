@@ -16,14 +16,14 @@
   </p>
 
   <p>
-    <a href="https://github.com/Leon-Ning-san/SirenMusicPlayer/releases/latest">
-      <img src="https://img.shields.io/github/v/release/Leon-Ning-san/SirenMusicPlayer?style=flat-square&color=2E67F6&label=Release" alt="Latest Release" />
+    <a href="https://github.com/Leon-Ning-san/OrpheusMusicPlayer/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Leon-Ning-san/OrpheusMusicPlayer?style=flat-square&color=2E67F6&label=Release" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/Target-Switch_Homebrew_.nro_+_Fixed_TriPlayer-0F5E4C?style=flat-square" alt="Switch Homebrew" />
     <img src="https://img.shields.io/badge/Toolchain-devkitA64_%7C_libnx_%7C_C_%2F_C%2B%2B20-1C4EC9?style=flat-square" alt="Toolchain" />
     <img src="https://img.shields.io/badge/SDK-100%25_Clean--Room_Open--Source-2B453E?style=flat-square" alt="Clean Room" />
     <a href="LICENSE">
-      <img src="https://img.shields.io/github/license/Leon-Ning-san/SirenMusicPlayer?style=flat-square" alt="MIT License" />
+      <img src="https://img.shields.io/github/license/Leon-Ning-san/OrpheusMusicPlayer?style=flat-square" alt="MIT License" />
     </a>
   </p>
 
@@ -100,7 +100,7 @@
 
 ### 1. 下载文件（`v1.3.0`）
 
-前往 [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/SirenMusicPlayer/releases/latest)：
+前往 [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/OrpheusMusicPlayer/releases/latest)：
 
 | 文件名 | 内容说明 | 用途 |
 | :--- | :--- | :--- |
