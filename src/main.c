@@ -941,6 +941,24 @@ static void scan_dir_limited(const char* dir, int depth, int max_depth, int* dir
     plat_closedir(d);
 }
 
+static void draw_boot_status(const char* msg) {
+    if (be_is_desktop() || !screen) return;
+    int s0 = 0;
+    uint32_t* fb0 = be_begin(&s0);
+    if (!fb0) return;
+    canvas_clear(screen, C_BODY);
+    fill_round_rect_aa(screen, LCD_X, LCD_Y, LCD_W, LCD_H, 24, C_SURFACE);
+    if (font) {
+        draw_text_centered(screen, font, 28.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 - 28, C_TXT, "Sirène");
+        draw_text_centered(screen, font, 15.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 + 16, C_TXT2, msg ? msg : "");
+    }
+    int cw0 = screen->w < s0 ? screen->w : s0;
+    for (int y = 0; y < screen->h; y++) {
+        memcpy(fb0 + (size_t)y * s0, screen->px + (size_t)y * screen->w, (size_t)cw0 * 4);
+    }
+    be_end();
+}
+
 static void scan_dir(const char* dir, int depth) {
     scan_dir_limited(dir, depth, 5, NULL, 0);
 }
@@ -982,9 +1000,11 @@ static void scan_library(int notify) {
             "sdmc:/音乐", "sdmc:/歌曲", "sdmc:/CloudMusic", "sdmc:/QQMusic",
             "sdmc:/switch/Sirene", "sdmc:/switch/Siren", "sdmc:/switch/music"
         };
+        uint64_t roots_deadline = plat_ticks_ns() + 3000000000ULL;
+        int roots_budget = 800;
         for (unsigned i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
-            scan_dir(roots[i], 0);
-            if (ntracks >= MAX_TRACKS) break;
+            scan_dir_limited(roots[i], 0, 5, &roots_budget, roots_deadline);
+            if (ntracks >= MAX_TRACKS || plat_ticks_ns() >= roots_deadline) break;
         }
         // 仅当常见音乐目录全为空时，才限时/限深度兜底扫描根目录，避免大 SD 卡全盘递归卡死
         if (ntracks == 0) {
@@ -3758,31 +3778,19 @@ int main(int argc, char** argv) {
     size_t font_len = (size_t)(font_ttf_end - font_ttf_start);
     font = font_load(font_ttf_start, font_len);
 
-    // 启动后立即绘制首帧欢迎界面，避免扫描 SD 卡曲库期间长时间黑屏
-    if (!be_is_desktop() && screen) {
-        int s0 = 0;
-        uint32_t* fb0 = be_begin(&s0);
-        if (fb0) {
-            canvas_clear(screen, C_BODY);
-            fill_round_rect_aa(screen, LCD_X, LCD_Y, LCD_W, LCD_H, 24, C_SURFACE);
-            if (font) {
-                draw_text_centered(screen, font, 28.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 - 28, C_TXT, "Sirène");
-                draw_text_centered(screen, font, 15.0f, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 + 16, C_TXT2, "正在扫描存储卡曲库，请稍候…");
-            }
-            int cw0 = screen->w < s0 ? screen->w : s0;
-            for (int y = 0; y < screen->h; y++) {
-                memcpy(fb0 + (size_t)y * s0, screen->px + (size_t)y * screen->w, (size_t)cw0 * 4);
-            }
-            be_end();
-        }
-    }
-
+    // 启动后立即绘制首帧欢迎界面并分段提示进度，避免扫描或接力阶段假死
+    draw_boot_status("1/4 正在初始化界面与封面资源…");
     build_poster_thumbs();
 
+    draw_boot_status("2/4 正在扫描存储卡音乐目录…");
     tracks = (Track*)calloc(MAX_TRACKS, sizeof(Track));
     scan_library(0);
     memset(&meta, 0, sizeof(meta));
+
+    draw_boot_status("3/4 正在检测后台听歌模块…");
     bg_try_takeover_on_launch();
+
+    draw_boot_status("4/4 正在进入播放器主界面…");
 
     const char* init_drop = be_poll_dropped_path();
     if (init_drop) handle_dropped_path(init_drop);
