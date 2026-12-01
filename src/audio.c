@@ -519,7 +519,7 @@ void audio_pump(void) {
     while (total_want > 0) {
         int want = total_want > 4096 ? 4096 : total_want;
 #else
-    {
+    do {
         int want = total_want > 4096 ? 4096 : total_want;
 #endif
 
@@ -547,7 +547,11 @@ void audio_pump(void) {
         spec_hist[(size_t)w * 2 + 1] = buf[i * 2 + 1];
         spec_w++;
     }
+#ifdef __SWITCH__
     }
+#else
+    } while (0);
+#endif
 #else
     if (!hwo) return;
     for (int b = 0; b < WIN_BUFS; b++) {
