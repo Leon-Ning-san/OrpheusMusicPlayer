@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | **`Orpheus.nro`** | `sdmc:/switch/Orpheus/Orpheus.nro` | Foreground Click Wheel player, straight progress bar, cover art, bilingual lyrics, native HTTPS lyric matching, direct `libnx` `audout` engine |
 | **`sys-triplayer`** | `sdmc:/atmosphere/contents/4200000000000FFF/exefs.nsp` | Bugfixed TriPlayer background sysmodule (`audout` on demand, `512 KiB` heap, `pscm` sleep handler, `gpio` headphone unplug pause, direct path queue + SQLite DB compatibility) |
-| **`ovl-TriPlayer.ovl`** | `sdmc:/switch/.overlays/ovl-TriPlayer.ovl` | Bugfixed TriPlayer Tesla overlay (`masagrator/libtesla`, works without `data.sqlite3`, auto-scans `sdmc:/music`, `L`/`R` ±10s seek, `ZL`/`ZR` volume) |
+| **`ovl-TriPlayer.ovl`** | `sdmc:/switch/.overlays/ovl-TriPlayer.ovl` | Bugfixed TriPlayer Tesla overlay (`WerWolv/libTesla`, works without `data.sqlite3`, auto-scans `sdmc:/music`, `L`/`R` ±10s seek, `ZL`/`ZR` volume) |
 
 ---
 

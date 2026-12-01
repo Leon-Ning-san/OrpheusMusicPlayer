@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | **`Orpheus.nro`** | `sdmc:/switch/Orpheus/Orpheus.nro` | 主播放器：Click Wheel 转盘、直线进度条、专辑封面、双语歌词、原生 HTTPS 在线搜词与原生 `audout` 独立音频线程 |
 | **`sys-triplayer`** | `sdmc:/atmosphere/contents/4200000000000FFF/exefs.nsp` | 修复版 TriPlayer 后台模块（按需申请 `audout`、512 KiB 静态堆、`pscm` 休眠保护、`gpio` 耳机拔出暂停、支持路径队列与旧版数据库双模式） |
-| **`ovl-TriPlayer.ovl`** | `sdmc:/switch/.overlays/ovl-TriPlayer.ovl` | 修复版 TriPlayer Tesla 浮层（基于新版 `libtesla`，无需 `data.sqlite3` 即可工作、空队列自动扫描 `sdmc:/music`、`L`/`R` 快进退 ±10s、`ZL`/`ZR` 调音） |
+| **`ovl-TriPlayer.ovl`** | `sdmc:/switch/.overlays/ovl-TriPlayer.ovl` | 修复版 TriPlayer Tesla 浮层（基于 `WerWolv/libTesla`，无需 `data.sqlite3` 即可工作、空队列自动扫描 `sdmc:/music`、`L`/`R` 快进退 ±10s、`ZL`/`ZR` 调音） |
 
 ---
 
