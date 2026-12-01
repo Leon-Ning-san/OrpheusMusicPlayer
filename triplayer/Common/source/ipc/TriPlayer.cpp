@@ -1,5 +1,6 @@
 #include "ipc/Command.hpp"
 #include "ipc/TriPlayer.hpp"
+#include <cstring>
 #include <string.h>
 #include <switch.h>
 
