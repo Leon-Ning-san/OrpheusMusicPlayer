@@ -894,7 +894,9 @@ static int should_skip_dir(const char* name) {
         !strcasecmp(name, "mods") || !strcasecmp(name, "titles") || !strcasecmp(name, "contents") ||
         !strcasecmp(name, "logs") || !strcasecmp(name, "crash_reports") || !strcasecmp(name, "fatal_reports") ||
         !strcasecmp(name, "erpt_reports") || !strcasecmp(name, "save") || !strcasecmp(name, "saves") ||
-        !strcasecmp(name, "ppsspp") || !strcasecmp(name, "pppsspp")) return 1;
+        !strcasecmp(name, "ppsspp") || !strcasecmp(name, "pppsspp") || !strcasecmp(name, "android") ||
+        !strcasecmp(name, "dcim") || !strcasecmp(name, "jksv") || !strcasecmp(name, "checkpoint") ||
+        !strcasecmp(name, "edizon") || !strcasecmp(name, "themes") || !strcasecmp(name, "payloads")) return 1;
     return 0;
 }
 
@@ -905,13 +907,20 @@ static void join_clean_path(char* dst, size_t cap, const char* dir, const char* 
     else snprintf(dst, cap, "%.*s/%s", (int)len, dir, name);
 }
 
-static void scan_dir(const char* dir, int depth) {
-    if (!dir || !*dir || depth > 5 || ntracks >= MAX_TRACKS) return;
+static void scan_dir_limited(const char* dir, int depth, int max_depth, int* dir_budget, uint64_t deadline_ns) {
+    if (!dir || !*dir || depth > max_depth || ntracks >= MAX_TRACKS) return;
+    if (dir_budget) {
+        if (*dir_budget <= 0) return;
+        (*dir_budget)--;
+    }
+    if (deadline_ns && plat_ticks_ns() >= deadline_ns) return;
+
     PlatDir* d = plat_opendir(dir);
     if (!d) return;
     PlatDirent e;
     while (plat_readdir(d, &e)) {
         if (e.d_name[0] == '.') continue;
+        if (deadline_ns && plat_ticks_ns() >= deadline_ns) break;
         char path[600];
         join_clean_path(path, sizeof(path), dir, e.d_name);
 
@@ -921,7 +930,7 @@ static void scan_dir(const char* dir, int depth) {
         }
 
         if (is_dir) {
-            if (!should_skip_dir(e.d_name)) scan_dir(path, depth + 1);
+            if (!should_skip_dir(e.d_name)) scan_dir_limited(path, depth + 1, max_depth, dir_budget, deadline_ns);
         } else if (is_reg && dec_is_audio(path)) {
             if (ntracks < MAX_TRACKS) {
                 snprintf(tracks[ntracks].path, sizeof(tracks[ntracks].path), "%s", path);
@@ -930,6 +939,10 @@ static void scan_dir(const char* dir, int depth) {
         }
     }
     plat_closedir(d);
+}
+
+static void scan_dir(const char* dir, int depth) {
+    scan_dir_limited(dir, depth, 5, NULL, 0);
 }
 
 static int cmp_track(const void* a, const void* b) {
@@ -973,7 +986,12 @@ static void scan_library(int notify) {
             scan_dir(roots[i], 0);
             if (ntracks >= MAX_TRACKS) break;
         }
-        if (ntracks < MAX_TRACKS) scan_dir("sdmc:/", 0);
+        // 仅当常见音乐目录全为空时，才限时/限深度兜底扫描根目录，避免大 SD 卡全盘递归卡死
+        if (ntracks == 0) {
+            int budget = 300;
+            uint64_t deadline = plat_ticks_ns() + 2500000000ULL;
+            scan_dir_limited("sdmc:/", 0, 2, &budget, deadline);
+        }
     }
 
     if (ntracks > 1) {
