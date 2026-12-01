@@ -1,4 +1,4 @@
-#include sbackend.hs
+#include "backend.h"
 #include <switch.h>
 #include <string.h>
 
@@ -64,7 +64,7 @@ void be_touch_update(TouchInfo* out) {
     static int prev_x = 0, prev_y = 0;
 
     if (g_touch_reset) {
-        // 丢弃当帧事件并强制回到s未按下s基准，只消费一次标志
+        // 丢弃当帧事件并强制回到“未按下”基准，只消费一次标志
         was_down = 0;
         prev_x = 0; prev_y = 0;
         g_touch_reset = 0;
