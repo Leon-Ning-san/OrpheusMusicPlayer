@@ -63,14 +63,9 @@ endif
 all: $(OUTPUT).nsp
 
 $(OUTPUT).nsp: $(OUTPUT).nso $(OUTPUT).npdm
-	@echo "Built: $(notdir $@)"
-
+$(OUTPUT).nso: $(OUTPUT).elf
 $(OUTPUT).npdm: $(APP_JSON)
 	@npdmtool $< $@
-
-$(OUTPUT).nso: $(OUTPUT).elf
-	@elf2nso $< $@
-
 $(OUTPUT).elf: $(OFILES) $(OFILES_BIN)
 	@echo Linking $(TARGET).elf
 	@$(LD) $(LDFLAGS) $(OFILES) $(OFILES_BIN) $(LIBPATHS) $(LIBS) -o $@

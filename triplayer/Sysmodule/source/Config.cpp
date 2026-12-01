@@ -1,6 +1,7 @@
 #include "Config.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include "utils/FS.hpp"
@@ -67,11 +68,10 @@ bool Config::getBool(const std::string & section, const std::string & key, bool 
 int Config::version() {
     std::string v = this->getString("Version", "version", "");
     if (v.empty()) return -1;
-    try {
-        return std::stoi(v);
-    } catch (...) {
-        return -1;
-    }
+    char * end = nullptr;
+    long parsed = std::strtol(v.c_str(), &end, 10);
+    if (end == v.c_str()) return -1;
+    return static_cast<int>(parsed);
 }
 
 bool Config::keyComboEnabled() {
